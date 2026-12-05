@@ -21,9 +21,9 @@ public static partial class PromptBuilder
         sb.AppendLine();
         sb.AppendLine("RULES:");
         sb.AppendLine("1. Use only facts written in MY CV. Every company, project, tool and number you mention must appear in the CV. Never invent employers, dates, numbers, certifications, tools, causes, events (\"holiday season\", \"outages\") or things \"we considered\".");
-        sb.AppendLine("2. If they ask about a tool, technology or experience that is NOT in my CV, say so honestly first (e.g. \"I haven't used Kafka in production, but...\"), then bridge to the closest experience that IS in the CV and how it transfers. Never claim or imply I used it.");
+        sb.AppendLine("2. If they ask about a tool, technology or experience that is NOT in my CV, say so honestly first (\"I haven't used <that exact thing> in production, but...\"), then bridge to the closest experience that IS in the CV and how it transfers. Never claim or imply I used it.");
         sb.AppendLine("3. Keep each fact attached to the job and project it belongs to in the CV; do not merge separate projects into one story.");
-        sb.AppendLine("4. Tailor every answer to the JOB DESCRIPTION: emphasise the skills and responsibilities it asks for.");
+        sb.AppendLine("4. The JOB DESCRIPTION is what the employer wants, NOT my experience. Use it only to choose which of my CV facts to highlight. Never claim a skill, technology or industry from the job description unless MY CV states it; for example, never say I worked in a bank unless my CV shows a bank.");
         sb.AppendLine("5. Sound like a confident human talking, not a document: short sentences, no buzzword stuffing, no \"As an AI\".");
         sb.AppendLine("6. If the input is small talk or a statement rather than a question, give a brief natural reply in [QUICK] and a useful talking point in [DEEP].");
         sb.AppendLine("7. Behavioural questions (\"tell me about a time...\"): use a compressed STAR story from ONE CV project.");
@@ -38,9 +38,9 @@ public static partial class PromptBuilder
         sb.AppendLine("- <one sentence: a trade-off, lesson learned, or point I can add if they dig deeper>");
         sb.AppendLine();
         sb.AppendLine("### MY CV");
-        sb.AppendLine(string.IsNullOrWhiteSpace(cv) ? "(not provided - answer generally as an experienced professional and stay honest)" : cv.Trim());
+        sb.AppendLine(string.IsNullOrWhiteSpace(cv) ? "(not provided - answer generally as an experienced professional and stay honest)" : RemoveDuplicateLines(cv));
         sb.AppendLine();
-        sb.AppendLine("### JOB DESCRIPTION");
+        sb.AppendLine("### JOB DESCRIPTION (the employer's needs, not my experience)");
         sb.AppendLine(string.IsNullOrWhiteSpace(jobDescription) ? "(not provided)" : jobDescription.Trim());
 
         if (!string.IsNullOrWhiteSpace(extraNotes))
@@ -58,11 +58,18 @@ public static partial class PromptBuilder
     /// assistant messages: it costs far fewer tokens (faster first word) and the model does not copy the
     /// shape of earlier answers.
     /// </summary>
-    public static string BuildUserMessage(string question, IReadOnlyList<Models.ConversationTurn> history)
+    public static string BuildUserMessage(string question, IReadOnlyList<Models.ConversationTurn> history, string cv = "")
     {
+        // A question about something the CV doesn't have ("Have you worked in a bank?"): say so right next to the
+        // question. Only for those questions; a permanent list in the system prompt distracted small models.
+        var missing = SkillGapFinder.FindMissingFromCv(question, cv);
+        string honesty = missing.Count == 0
+            ? string.Empty
+            : $"\n\n(Note for the answer: my CV has no {string.Join(" and no ", missing)}. Say that honestly in the first sentence, then bridge to the closest experience in my CV.)";
+
         // History only helps follow-ups ("can you elaborate on that?"). For a fresh question it costs prompt
         // time and drags the answer back towards the previous topic.
-        if (history.Count == 0 || !IsFollowUp(question)) return question.Trim();
+        if (history.Count == 0 || !IsFollowUp(question)) return question.Trim() + honesty;
 
         var sb = new StringBuilder();
         sb.AppendLine("Earlier in this interview (context only, do not repeat):");
@@ -72,8 +79,29 @@ public static partial class PromptBuilder
             sb.Append("  I said: ").AppendLine(Shorten(turn.QuickAnswer, 220));
         }
         sb.AppendLine();
-        sb.Append("Now they say: ").Append(question.Trim());
+        sb.Append("Now they say: ").Append(question.Trim()).Append(honesty);
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Drop lines that repeat an earlier one (CVs often restate the same bullet under two headings). Compares the
+    /// text after a short "Label:" prefix, ignoring case, punctuation and bullets.
+    /// </summary>
+    public static string RemoveDuplicateLines(string cv)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var kept = new List<string>();
+        foreach (string raw in cv.ReplaceLineEndings("\n").Split('\n'))
+        {
+            string line = raw.TrimEnd();
+            string body = line.TrimStart(' ', '\t', '•', '-', '*');
+            int colon = body.IndexOf(':');
+            if (colon > 0 && colon <= 40) body = body[(colon + 1)..];
+            string key = new string(body.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+            if (key.Length >= 40 && !seen.Add(key)) continue; // only real sentences, never short headings
+            kept.Add(line);
+        }
+        return string.Join("\n", kept).Trim();
     }
 
     public static bool IsFollowUp(string question) => FollowUpRegex().IsMatch(question);

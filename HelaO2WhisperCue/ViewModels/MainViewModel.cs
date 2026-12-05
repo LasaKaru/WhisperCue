@@ -17,7 +17,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
     private readonly Dispatcher _dispatcher;
     private readonly AppSettings _settings;
-    private readonly AudioCaptureService _audio = new();
+    private readonly AudioCaptureHub _audio = new();
     private readonly WhisperTranscriptionService _whisper = new();
     private readonly LocalLlmService _llm = new();
     private readonly List<ConversationTurn> _turns = new();
@@ -36,7 +36,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private int _partialPending;
     private CancellationTokenSource? _partialCts;
     private readonly object _speculativeLock = new();
-    private (long Id, int Revision, Task<string> Text)? _speculative;
+    // Early transcriptions by utterance id: several devices (Teams headset + browser speakers) can be speaking.
+    private readonly Dictionary<long, (int Revision, Task<string> Text)> _speculative = new();
+    private string _lastFinalText = string.Empty;
+    private long _lastFinalTick;
     private bool _disposed;
 
     public MainViewModel(AppSettings settings)
@@ -151,20 +154,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isSpeechActive;
     [ObservableProperty] private string _liveTranscript = string.Empty;
+    /// <summary>Which output device the last question was heard on (shown when listening to several).</summary>
+    [ObservableProperty] private string _transcriptSource = string.Empty;
     [ObservableProperty] private string _partialTranscript = string.Empty;
     [ObservableProperty] private string _manualQuestion = string.Empty;
     [ObservableProperty] private string _quickResponse = string.Empty;
     [ObservableProperty] private string _deepResponse = string.Empty;
+    /// <summary>"⚠ Not in your CV: ..." when the answer mentions technologies or industries the CV doesn't.</summary>
+    [ObservableProperty] private string _unsupportedClaims = string.Empty;
     [ObservableProperty] private string _latencyText = string.Empty;
 
     public string ListenButtonText => IsListening ? "■  Stop" : "●  Start Listening";
 
     partial void OnIsListeningChanged(bool value) => OnPropertyChanged(nameof(ListenButtonText));
 
-    partial void OnSilenceThresholdChanged(double value) => _audio.SilenceThreshold = (float)value;
-    partial void OnPauseTriggerMsChanged(int value) => _audio.PauseTriggerMs = value;
-    partial void OnMinSpeechMsChanged(int value) => _audio.MinSpeechMs = value;
-    partial void OnLivePartialsChanged(bool value) => _audio.EmitPartials = value;
+    partial void OnSilenceThresholdChanged(double value) => ApplyAudioSettings();
+    partial void OnPauseTriggerMsChanged(int value) => ApplyAudioSettings();
+    partial void OnMinSpeechMsChanged(int value) => ApplyAudioSettings();
+    partial void OnLivePartialsChanged(bool value) => ApplyAudioSettings();
 
     // ------------------------------------------------------------------ Commands
 
@@ -238,9 +245,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _lastHeardText = string.Empty;
         _activeQuestion = string.Empty;
         LiveTranscript = string.Empty;
+        TranscriptSource = string.Empty;
         PartialTranscript = string.Empty;
         QuickResponse = string.Empty;
         DeepResponse = string.Empty;
+        UnsupportedClaims = string.Empty;
         LatencyText = string.Empty;
         SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle, "Cleared. Conversation history reset.");
     }
@@ -257,8 +266,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             SaveSettings();
             var sw = Stopwatch.StartNew();
             await EnsureModelsReadyAsync(_lifetime.Token);
+            var gaps = SkillGapFinder.Find(CvText, JobDescriptionText);
+            string gapText = gaps.Count > 0 ? $" Not in your CV (answers stay honest about these): {string.Join(", ", gaps)}." : string.Empty;
             SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle,
-                $"Saved. CV + JD cached ({_llm.CachedPrefixTokens} tokens) in {sw.Elapsed.TotalSeconds:0.0}s — answers will start fast.");
+                $"Saved. CV + JD cached ({_llm.CachedPrefixTokens} tokens) in {sw.Elapsed.TotalSeconds:0.0}s.{gapText}");
         }
         catch (OperationCanceledException)
         {
@@ -283,6 +294,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ManualQuestion = string.Empty;
         _lastHeardText = question;
         LiveTranscript = question;
+        TranscriptSource = "typed";
         PartialTranscript = string.Empty;
         StartAnswer(question, continuesActive: false);
     }
@@ -398,6 +410,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     return;
                 }
 
+                // The same call audio playing on two devices at once (e.g. a virtual audio cable mirroring the
+                // speakers) produces the same sentence twice: answer it once.
+                long now = Environment.TickCount64;
+                if (!forced && now - _lastFinalTick < 4000 && string.Equals(text, _lastFinalText, StringComparison.OrdinalIgnoreCase))
+                    return;
+                _lastFinalText = text;
+                _lastFinalTick = now;
+                TranscriptSource = segment.Source;
+
                 // The speaker paused briefly mid-question while we had started answering: treat it as one question.
                 // A longer gap means a new question, even if the previous answer is still streaming.
                 bool continuing = !_generationTask.IsCompleted
@@ -438,7 +459,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (_disposed || !_whisper.IsLoaded) return;
         lock (_speculativeLock)
         {
-            _speculative = (segment.UtteranceId, segment.Revision, TranscribeWithPriorityAsync(segment.Samples));
+            _speculative[segment.UtteranceId] = (segment.Revision, TranscribeWithPriorityAsync(segment.Samples));
         }
     }
 
@@ -447,8 +468,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Task<string>? early = null;
         lock (_speculativeLock)
         {
-            if (_speculative is { } s && s.Id == segment.UtteranceId && s.Revision == segment.Revision) early = s.Text;
-            _speculative = null;
+            if (_speculative.Remove(segment.UtteranceId, out var s) && s.Revision == segment.Revision) early = s.Text;
+            // Drop leftovers from utterances that ended without a final segment (too short, device restarted).
+            if (_speculative.Count > 8) _speculative.Clear();
         }
 
         if (early is not null)
@@ -532,18 +554,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         QuickResponse = string.Empty;
         DeepResponse = string.Empty;
+        UnsupportedClaims = string.Empty;
         SetStatus(AppStatus.Thinking, string.Empty);
 
         string systemPrompt = BuildSystemPrompt();
+        string cvText = CvText;
         var history = _turns.TakeLast(Math.Max(0, HistoryTurns)).ToList();
         int maxTokens = MaxTokens;
         float temperature = (float)Temperature;
 
-        _generationTask = RunGenerationAsync(id, question, systemPrompt, history, maxTokens, temperature, cts);
+        _generationTask = RunGenerationAsync(id, question, systemPrompt, history, maxTokens, temperature, cvText, cts);
     }
 
     private async Task RunGenerationAsync(int id, string question, string systemPrompt, List<ConversationTurn> history,
-        int maxTokens, float temperature, CancellationTokenSource cts)
+        int maxTokens, float temperature, string cvText, CancellationTokenSource cts)
     {
         var parser = new DualResponseParser();
         bool firstPiece = true;
@@ -562,8 +586,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     }
                     QuickResponse = quick;
                     DeepResponse = deep;
+                    UpdateUnsupportedClaims();
                 });
-            }, cts.Token);
+            }, cts.Token, cvText);
 
             var (finalQuick, finalDeep) = parser.Complete();
             Ui(() =>
@@ -571,6 +596,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 if (id != _generationId) return;
                 QuickResponse = finalQuick;
                 DeepResponse = finalDeep;
+                UpdateUnsupportedClaims();
                 _turns.Add(new ConversationTurn(question, finalQuick, finalDeep, DateTime.Now));
                 if (_turns.Count > 20) _turns.RemoveAt(0);
 
@@ -670,6 +696,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _audio.PauseTriggerMs = PauseTriggerMs;
         _audio.MinSpeechMs = MinSpeechMs;
         _audio.EmitPartials = LivePartials;
+        _audio.ApplySettings();
+    }
+
+    private void UpdateUnsupportedClaims()
+    {
+        var claims = SkillGapFinder.FindUnsupportedClaims($"{QuickResponse}\n{DeepResponse}", CvText);
+        UnsupportedClaims = claims.Count == 0 ? string.Empty : $"⚠ Not in your CV: {string.Join(", ", claims)}. Only say it if true.";
     }
 
     private string BuildSystemPrompt() => PromptBuilder.BuildSystemPrompt(CvText, JobDescriptionText, ExtraNotes);

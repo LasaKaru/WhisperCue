@@ -176,7 +176,7 @@
                                  VerticalScrollBarVisibility="Auto" FontSize="11.5" />
 
                         <!-- Audio -->
-                        <TextBlock Text="AUDIO OUTPUT TO LISTEN TO (the speakers/headphones Meet or Teams plays through)" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
+                        <TextBlock Text="AUDIO TO LISTEN TO (keep &quot;All output devices&quot; to hear Teams and a browser Meet/Zoom at the same time)" Style="{StaticResource LabelText}" Margin="0,12,0,4" TextWrapping="Wrap" />
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="↻" Command="{Binding RefreshDevicesCommand}" />
                             <ComboBox ItemsSource="{Binding AudioDevices}" SelectedItem="{Binding SelectedAudioDevice}" DisplayMemberPath="Name" />
@@ -273,6 +273,8 @@
                 <StackPanel>
                     <DockPanel LastChildFill="False">
                         <TextBlock Text="INTERVIEWER" Style="{StaticResource LabelText}" />
+                        <TextBlock Text="{Binding TranscriptSource, StringFormat=' · {0}'}" Style="{StaticResource LabelText}" MaxWidth="260" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding TranscriptSource, Converter={StaticResource EmptyToCollapsed}}" />
                         <Ellipse Width="7" Height="7" Margin="7,0,0,0" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}"
                                  Visibility="{Binding IsSpeechActive, Converter={StaticResource BoolToVis}}" />
                         <TextBlock DockPanel.Dock="Right" Text="{Binding LatencyText}" Style="{StaticResource LabelText}" />
@@ -327,6 +329,10 @@
                             <TextBlock Text="DEEP TECHNICAL / CV PROOF" Style="{StaticResource LabelText}" Foreground="{StaticResource InfoBrush}" FontWeight="SemiBold" />
                             <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,2" FontSize="11" Content="Copy" Command="{Binding CopyDeepCommand}" />
                         </DockPanel>
+                        <Border DockPanel.Dock="Bottom" Background="#1AFFB547" BorderBrush="#66FFB547" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,6,0,0"
+                                Visibility="{Binding UnsupportedClaims, Converter={StaticResource EmptyToCollapsed}}">
+                            <TextBlock Text="{Binding UnsupportedClaims}" Foreground="{StaticResource WarnBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                        </Border>
                         <TextBox Text="{Binding DeepResponse, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"
                                  BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto"
                                  FontSize="13.5" Padding="0" Foreground="#C9D1DC" />

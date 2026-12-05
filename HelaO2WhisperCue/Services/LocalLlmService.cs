@@ -152,13 +152,14 @@ public sealed class LocalLlmService : IDisposable
         int maxTokens,
         float temperature,
         Action<string> onText,
-        CancellationToken ct)
+        CancellationToken ct,
+        string cvText = "")
     {
         ArgumentNullException.ThrowIfNull(onText);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => GenerateCore(systemPrompt, question, history, maxTokens, temperature, onText, ct), ct)
+            return await Task.Run(() => GenerateCore(systemPrompt, question, history, maxTokens, temperature, onText, cvText, ct), ct)
                 .ConfigureAwait(false);
         }
         finally
@@ -174,6 +175,7 @@ public sealed class LocalLlmService : IDisposable
         int maxTokens,
         float temperature,
         Action<string> onText,
+        string cvText,
         CancellationToken ct)
     {
         var context = _context ?? throw new InvalidOperationException("The LLM is not loaded. Click 'Save & Warmup Cache' or 'Start Listening'.");
@@ -189,7 +191,7 @@ public sealed class LocalLlmService : IDisposable
         for (int turns = history.Count; turns >= 0; turns--)
         {
             var recent = history.Skip(history.Count - turns).ToList();
-            string full = ApplyTemplate(weights, systemPrompt, recent, question);
+            string full = ApplyTemplate(weights, systemPrompt, recent, question, cvText);
             if (!full.StartsWith(_cachedPrefixText, StringComparison.Ordinal))
                 throw new InvalidOperationException("The model's chat template does not support prefix caching.");
 
@@ -324,11 +326,11 @@ public sealed class LocalLlmService : IDisposable
             throw new InvalidOperationException($"llama_decode failed: {result}. Try a smaller 'Max tokens' or a larger 'Context size'.");
     }
 
-    private static string ApplyTemplate(LLamaWeights weights, string systemPrompt, IReadOnlyList<ConversationTurn> history, string? question)
+    private static string ApplyTemplate(LLamaWeights weights, string systemPrompt, IReadOnlyList<ConversationTurn> history, string? question, string cvText = "")
     {
         var template = new LLamaTemplate(weights) { AddAssistant = question is not null };
         template.Add("system", systemPrompt);
-        if (question is not null) template.Add("user", PromptBuilder.BuildUserMessage(question, history));
+        if (question is not null) template.Add("user", PromptBuilder.BuildUserMessage(question, history, cvText));
         return Encoding.UTF8.GetString(template.Apply());
     }
 

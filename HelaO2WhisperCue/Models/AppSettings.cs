@@ -23,8 +23,8 @@ public sealed class AppSettings
     public string ExtraNotes { get; set; } = string.Empty;
 
     // ----- Audio -----
-    /// <summary>WASAPI render endpoint id. Empty = system default output device.</summary>
-    public string AudioDeviceId { get; set; } = string.Empty;
+    /// <summary>WASAPI render endpoint id. "*all*" = every output device (default), empty = system default only.</summary>
+    public string AudioDeviceId { get; set; } = Services.AudioCaptureHub.AllDevicesId;
     public double SilenceThreshold { get; set; } = 0.015;
     public int PauseTriggerMs { get; set; } = 700;
     public int MinSpeechMs { get; set; } = 900;

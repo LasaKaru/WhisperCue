@@ -68,6 +68,7 @@ public sealed partial class DualResponseParser
     private static string CleanQuick(string s)
     {
         s = s.Replace("**", string.Empty);
+        s = TemplatePlaceholderRegex().Replace(s, string.Empty);
         s = LeadingLabelRegex().Replace(s, string.Empty);
         return s.Trim();
     }
@@ -75,6 +76,8 @@ public sealed partial class DualResponseParser
     private static string CleanDeep(string s)
     {
         s = s.Replace("**", string.Empty).Trim('\r', '\n', ' ');
+        // Labels copied from the output template, e.g. "<what I did>:".
+        s = TemplatePlaceholderRegex().Replace(s, string.Empty);
         // Normalise "* " / "• " / "1. " bullets to "• ".
         s = BulletPrefixRegex().Replace(s, "• ");
         // Source tags small models like to add: "• [MY CV] ...", "• (Colombo | 2018 - 2021) ...", "(JD: Mentor engineers)".
@@ -115,6 +118,9 @@ public sealed partial class DualResponseParser
 
     [GeneratedRegex(@"(?m)^• [^\n.]{0,48}\(\s*(?:19|20)\d\d\s*[-–]\s*(?:present|current|now|(?:19|20)\d\d)\s*\)\s*(?:\r?\n|$)", RegexOptions.IgnoreCase)]
     private static partial Regex HeadingBulletRegex();
+
+    [GeneratedRegex(@"<[^<>\n]{2,60}>\s*:\s*")]
+    private static partial Regex TemplatePlaceholderRegex();
 
     [GeneratedRegex(@"\n{2,}")]
     private static partial Regex BlankLinesRegex();

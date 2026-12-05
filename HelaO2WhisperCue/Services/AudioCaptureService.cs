@@ -17,7 +17,11 @@ public sealed record AudioDeviceInfo(string Id, string Name)
 /// from "a new question". <paramref name="UtteranceId"/> + <paramref name="Revision"/> identify exactly which speech a
 /// segment contains, so an early (speculative) transcription can be reused for the final one.
 /// </summary>
-public sealed record SpeechSegment(float[] Samples, int GapBeforeMs, long UtteranceId = 0, int Revision = 0);
+public sealed record SpeechSegment(float[] Samples, int GapBeforeMs, long UtteranceId = 0, int Revision = 0)
+{
+    /// <summary>Name of the output device the speech came from (e.g. "Headset (Teams)").</summary>
+    public string Source { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// Captures what the selected speakers/headphones play (WASAPI loopback = the other people on the call),
@@ -47,6 +51,7 @@ public sealed class AudioCaptureService : IDisposable
     private long _lastVoiceTick;
     private long _lastPartialTick;
     private long _previousSpeechEndTick = long.MinValue;
+    private static long s_utteranceCounter; // unique across all devices captured at the same time
     private long _utteranceId;
     private int _revision;
     private bool _earlyPauseSent;
@@ -96,10 +101,14 @@ public sealed class AudioCaptureService : IDisposable
     public bool IsCapturing { get; private set; }
     public string DeviceName { get; private set; } = string.Empty;
 
-    /// <summary>Active playback devices. The first entry is "system default".</summary>
+    /// <summary>Active playback devices, after the "all devices" and "system default" entries.</summary>
     public static IReadOnlyList<AudioDeviceInfo> GetRenderDevices()
     {
-        var list = new List<AudioDeviceInfo> { new(string.Empty, "System default output") };
+        var list = new List<AudioDeviceInfo>
+        {
+            new(AudioCaptureHub.AllDevicesId, "All output devices (recommended: Teams + browser together)"),
+            new(string.Empty, "System default output only"),
+        };
         try
         {
             using var enumerator = new MMDeviceEnumerator();
@@ -199,7 +208,7 @@ public sealed class AudioCaptureService : IDisposable
         lock (_sync)
         {
             if (!_inSpeech || _speech.Count < TargetSampleRate / 3) return null;
-            var segment = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision);
+            var segment = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
             EndSpeech();
             return segment;
         }
@@ -344,7 +353,7 @@ public sealed class AudioCaptureService : IDisposable
                 {
                     _inSpeech = true;
                     started = true;
-                    _utteranceId++;
+                    _utteranceId = Interlocked.Increment(ref s_utteranceCounter);
                     _revision = 0;
                     _earlyPauseSent = false;
                     _currentGapMs = _previousSpeechEndTick == long.MinValue
@@ -383,7 +392,7 @@ public sealed class AudioCaptureService : IDisposable
                 int lengthMs = _speech.Count * 1000 / TargetSampleRate;
                 if (lengthMs >= MaxUtteranceMs)
                 {
-                    utterance = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision);
+                    utterance = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
                     EndSpeech();
                 }
                 // Only while the speaker is actually talking: a partial started during the closing pause would
@@ -419,13 +428,13 @@ public sealed class AudioCaptureService : IDisposable
                 if (!_earlyPauseSent && _voicedMs >= MinSpeechMs)
                 {
                     _earlyPauseSent = true;
-                    early = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision);
+                    early = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
                 }
             }
             else
             {
                 if (_voicedMs >= MinSpeechMs)
-                    utterance = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision);
+                    utterance = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
                 EndSpeech();
             }
         }

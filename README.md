@@ -123,6 +123,16 @@ How the delay was reduced (first word was 3.6–6.9 s in the first version):
 
 To go faster still: use the **Fast** profile, then a **GPU build**, which speeds up both Whisper and the LLM several times over.
 
+Honesty safeguards (added after testing with a real 2,900-token CV and a bank job description, where the 3B model at first claimed banking, Oracle and Java experience the CV didn't have):
+
+- The job description is treated as *the employer's needs, not your experience*. It only decides which CV facts to highlight.
+- When a question asks about something your CV doesn't have (for example "Have you worked with Oracle?", "Any banking experience?"), a note is added next to that question telling the model to say so honestly first. With the fix, all such questions were answered honestly ("I haven't worked with Oracle databases in production, but I have extensive experience with MS SQL Server…").
+- **"⚠ Not in your CV" warning.** If an answer still mentions a technology or industry your CV doesn't contain (for example "unit testing", "Selenium"), a warning appears under the answer, so you don't repeat a claim that isn't true. Honest mentions ("I haven't used Oracle…") are not flagged.
+- After **Save & Warmup**, the status line lists what the job asks for that your CV doesn't show, so you can prepare honest answers.
+- Repeated lines in the CV are removed before it's given to the model.
+
+Limits: with a long CV, the 3B model sometimes credits a project to the wrong employer. The 7B (**Best**) profile does better but is about 3× slower on CPU. Shorter, non-repetitive CVs give better answers with any model. Use **Extra notes** to list the 3–5 stories you most want mentioned.
+
 Accuracy features:
 
 - **Whisper vocabulary prompt.** Technical terms from your CV and JD are passed to Whisper so it spells them correctly.
@@ -134,8 +144,11 @@ Accuracy features:
 **All of them.** WhisperCue doesn't plug into or inject anything into Zoom, Google Meet, Teams or any other app. It records what your **speakers or headphones are playing** (Windows WASAPI loopback), the same way a screen recorder captures sound. Anything you can hear works: Zoom, Google Meet in any browser, Microsoft Teams (new and classic), Webex, Slack huddles, Discord, Skype, WhatsApp desktop, even a YouTube mock interview.
 
 - **Only the other people are captured.** Your microphone isn't recorded, so your own answers don't trigger new ones.
-- **Pick the right output in Setup.** It must be the device your meeting app plays through. "System default output" follows Windows, and if you plug in headphones or a Bluetooth headset switches modes mid-call, WhisperCue reconnects automatically.
-- **Not supported:** calls on your phone, or a meeting app sending audio to a device you didn't select.
+- **Teams and a browser meeting at the same time.** The default audio setting, **All output devices**, listens to every speaker and headset in parallel, each with its own voice detector. This matters because Microsoft Teams usually plays through Windows' *communications* device (often a headset) while Google Meet or Zoom in Chrome or Edge plays through the *default* device (often the speakers). A question on any of them is transcribed and answered, and the transcript shows which device it came from (for example `INTERVIEWER · Headset`). If the same audio plays on two devices, it is answered once.
+- **Devices that change mid-call** are handled. Plug in headphones, a Bluetooth headset switches to hands-free, or a device is added or removed, and WhisperCue reconnects automatically.
+- **Not supported:** calls on your phone, and setups where call audio never reaches a Windows output device.
+
+Tested: two simulated meetings playing on two devices at once. *Teams* on a 48 kHz float headset and *Google Meet in Chrome* on 44.1 kHz 16-bit speakers, with a Meet notification chime overlapping a Teams question. Every question was picked up from the right device, a mid-sentence pause was merged into one question, and small talk was ignored.
 
 **Hiding from screen share** uses the Windows `WDA_EXCLUDEFROMCAPTURE` flag. Windows applies it to screen capture by Zoom, Teams, Google Meet (Chrome and Edge), OBS, the Snipping Tool and screenshot tools, so viewers see your desktop without the overlay. Always confirm with a test share before an interview. It cannot hide the window from a camera pointed at your screen, or from remote-control or proctoring software that reads the screen another way.
 
