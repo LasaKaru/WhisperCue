@@ -1,0 +1,704 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using HelaO2WhisperCue.Models;
+using HelaO2WhisperCue.Services;
+using Microsoft.Win32;
+
+namespace HelaO2WhisperCue.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
+{
+    private readonly Dispatcher _dispatcher;
+    private readonly AppSettings _settings;
+    private readonly AudioCaptureService _audio = new();
+    private readonly WhisperTranscriptionService _whisper = new();
+    private readonly LocalLlmService _llm = new();
+    private readonly List<ConversationTurn> _turns = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _modelGate = new(1, 1);
+
+    private CancellationTokenSource? _generationCts;
+    private Task _generationTask = Task.CompletedTask;
+    private int _generationId;
+    private string _activeQuestion = string.Empty;
+    private string _lastHeardText = string.Empty;
+    private long _lastLevelUiTick;
+    private int _partialPending;
+    private bool _disposed;
+
+    public MainViewModel(AppSettings settings)
+    {
+        _dispatcher = Dispatcher.CurrentDispatcher;
+        _settings = settings;
+
+        _cvText = settings.CvText;
+        _jobDescriptionText = settings.JobDescriptionText;
+        _extraNotes = settings.ExtraNotes;
+        _whisperModelPath = settings.WhisperModelPath;
+        _llmModelPath = settings.LlmModelPath;
+        _silenceThreshold = settings.SilenceThreshold;
+        _pauseTriggerMs = settings.PauseTriggerMs;
+        _minSpeechMs = settings.MinSpeechMs;
+        _cpuThreads = settings.CpuThreads;
+        _maxTokens = settings.MaxTokens;
+        _contextSize = settings.ContextSize;
+        _gpuLayerCount = settings.GpuLayerCount;
+        _temperature = settings.Temperature;
+        _historyTurns = settings.HistoryTurns;
+        _autoAnswer = settings.AutoAnswer;
+        _smartFilter = settings.SmartFilter;
+        _livePartials = settings.LivePartials;
+        _isInvisible = settings.InvisibleMode;
+        _isTopmost = settings.Topmost;
+        _hideFromTaskbar = settings.HideFromTaskbar;
+        _windowOpacity = settings.Opacity;
+        _isSetupOpen = string.IsNullOrWhiteSpace(settings.CvText);
+
+        _audio.LevelChanged += OnAudioLevel;
+        _audio.SpeechStarted += OnSpeechStarted;
+        _audio.UtteranceReady += samples => _ = HandleUtteranceAsync(samples, forced: false);
+        _audio.PartialAudioReady += samples => _ = HandlePartialAsync(samples);
+        _audio.CaptureFailed += message => Ui(() =>
+        {
+            IsListening = false;
+            SetStatus(AppStatus.Error, message);
+        });
+
+        RefreshDevices();
+        var match = AudioDevices.FirstOrDefault(d => d.Id == settings.AudioDeviceId);
+        _selectedAudioDevice = match ?? AudioDevices.FirstOrDefault();
+        SetStatus(AppStatus.Idle, "Open Setup, paste your CV + job description, then click Save & Warmup.");
+    }
+
+    // ------------------------------------------------------------------ Setup / settings
+
+    [ObservableProperty] private string _cvText;
+    [ObservableProperty] private string _jobDescriptionText;
+    [ObservableProperty] private string _extraNotes;
+    [ObservableProperty] private string _whisperModelPath;
+    [ObservableProperty] private string _llmModelPath;
+    [ObservableProperty] private double _silenceThreshold;
+    [ObservableProperty] private int _pauseTriggerMs;
+    [ObservableProperty] private int _minSpeechMs;
+    [ObservableProperty] private int _cpuThreads;
+    [ObservableProperty] private int _maxTokens;
+    [ObservableProperty] private int _contextSize;
+    [ObservableProperty] private int _gpuLayerCount;
+    [ObservableProperty] private double _temperature;
+    [ObservableProperty] private int _historyTurns;
+    [ObservableProperty] private bool _autoAnswer;
+    [ObservableProperty] private bool _smartFilter;
+    [ObservableProperty] private bool _livePartials;
+    [ObservableProperty] private AudioDeviceInfo? _selectedAudioDevice;
+
+    public ObservableCollection<AudioDeviceInfo> AudioDevices { get; } = new();
+
+    // ------------------------------------------------------------------ Window
+
+    [ObservableProperty] private bool _isInvisible;
+    [ObservableProperty] private bool _isTopmost;
+    [ObservableProperty] private bool _hideFromTaskbar;
+    [ObservableProperty] private double _windowOpacity;
+    [ObservableProperty] private bool _isSetupOpen;
+    [ObservableProperty] private string _captureProtectionText = string.Empty;
+    [ObservableProperty] private string _hotkeyText = "Ctrl+Shift+H hide · Ctrl+Shift+Space answer now · Ctrl+Shift+L listen";
+
+    // ------------------------------------------------------------------ Live state
+
+    [ObservableProperty] private AppStatus _status = AppStatus.Idle;
+    [ObservableProperty] private string _statusText = "IDLE";
+    [ObservableProperty] private string _statusDetail = string.Empty;
+    [ObservableProperty] private double _audioLevel;
+    [ObservableProperty] private bool _isListening;
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isSpeechActive;
+    [ObservableProperty] private string _liveTranscript = string.Empty;
+    [ObservableProperty] private string _partialTranscript = string.Empty;
+    [ObservableProperty] private string _manualQuestion = string.Empty;
+    [ObservableProperty] private string _quickResponse = string.Empty;
+    [ObservableProperty] private string _deepResponse = string.Empty;
+    [ObservableProperty] private string _latencyText = string.Empty;
+
+    public string ListenButtonText => IsListening ? "■  Stop" : "●  Start Listening";
+
+    partial void OnIsListeningChanged(bool value) => OnPropertyChanged(nameof(ListenButtonText));
+
+    partial void OnSilenceThresholdChanged(double value) => _audio.SilenceThreshold = (float)value;
+    partial void OnPauseTriggerMsChanged(int value) => _audio.PauseTriggerMs = value;
+    partial void OnMinSpeechMsChanged(int value) => _audio.MinSpeechMs = value;
+    partial void OnLivePartialsChanged(bool value) => _audio.EmitPartials = value;
+
+    // ------------------------------------------------------------------ Commands
+
+    [RelayCommand]
+    private async Task ToggleListeningAsync()
+    {
+        if (IsListening)
+        {
+            StopListening();
+            return;
+        }
+
+        try
+        {
+            IsBusy = true;
+            await EnsureModelsReadyAsync(_lifetime.Token);
+
+            ApplyAudioSettings();
+            _audio.Start(SelectedAudioDevice?.Id);
+            IsListening = true;
+            SetStatus(AppStatus.Listening, $"Listening to: {_audio.DeviceName}");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus(AppStatus.Idle, "Cancelled.");
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or NotSupportedException or FileNotFoundException or IOException)
+        {
+            _audio.Stop();
+            IsListening = false;
+            SetStatus(AppStatus.Error, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _audio.Stop();
+            IsListening = false;
+            SetStatus(AppStatus.Error, $"Could not start: {ex.Message}");
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task TriggerNowAsync()
+    {
+        float[]? buffered = _audio.IsCapturing ? _audio.ForceFlush() : null;
+        if (buffered is not null)
+        {
+            await HandleUtteranceAsync(buffered, forced: true);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_lastHeardText))
+        {
+            StartAnswer(_lastHeardText, mergeWithActive: false);
+        }
+        else
+        {
+            StatusDetail = "Nothing heard yet to answer.";
+        }
+    }
+
+    [RelayCommand]
+    private void Clear()
+    {
+        CancelGeneration();
+        _turns.Clear();
+        _lastHeardText = string.Empty;
+        _activeQuestion = string.Empty;
+        LiveTranscript = string.Empty;
+        PartialTranscript = string.Empty;
+        QuickResponse = string.Empty;
+        DeepResponse = string.Empty;
+        LatencyText = string.Empty;
+        SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle, "Cleared. Conversation history reset.");
+    }
+
+    [RelayCommand]
+    private void ToggleSetup() => IsSetupOpen = !IsSetupOpen;
+
+    [RelayCommand]
+    private async Task SaveAndWarmupAsync()
+    {
+        try
+        {
+            IsBusy = true;
+            SaveSettings();
+            var sw = Stopwatch.StartNew();
+            await EnsureModelsReadyAsync(_lifetime.Token);
+            SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle,
+                $"Saved. CV + JD cached ({_llm.CachedPrefixTokens} tokens) in {sw.Elapsed.TotalSeconds:0.0}s — answers will start fast.");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus(AppStatus.Idle, "Cancelled.");
+        }
+        catch (Exception ex)
+        {
+            SetStatus(AppStatus.Error, ex.Message);
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void Ask()
+    {
+        string question = ManualQuestion.Trim();
+        if (question.Length == 0) return;
+        ManualQuestion = string.Empty;
+        _lastHeardText = question;
+        LiveTranscript = question;
+        PartialTranscript = string.Empty;
+        StartAnswer(question, mergeWithActive: false);
+    }
+
+    [RelayCommand]
+    private void CopyQuick() => CopyToClipboard(QuickResponse);
+
+    [RelayCommand]
+    private void CopyDeep() => CopyToClipboard(DeepResponse);
+
+    [RelayCommand]
+    private async Task LoadCvFileAsync()
+    {
+        string? text = await PickDocumentAsync("Load CV");
+        if (text is not null) CvText = text;
+    }
+
+    [RelayCommand]
+    private async Task LoadJdFileAsync()
+    {
+        string? text = await PickDocumentAsync("Load Job Description");
+        if (text is not null) JobDescriptionText = text;
+    }
+
+    [RelayCommand]
+    private void BrowseWhisperModel()
+    {
+        string? path = PickFile("Select Whisper model", "Whisper ggml model (*.bin)|*.bin|All files (*.*)|*.*", WhisperModelPath);
+        if (path is not null) WhisperModelPath = path;
+    }
+
+    [RelayCommand]
+    private void BrowseLlmModel()
+    {
+        string? path = PickFile("Select GGUF model", "GGUF model (*.gguf)|*.gguf|All files (*.*)|*.*", LlmModelPath);
+        if (path is not null) LlmModelPath = path;
+    }
+
+    [RelayCommand]
+    private void RefreshDevices()
+    {
+        string? currentId = SelectedAudioDevice?.Id;
+        AudioDevices.Clear();
+        foreach (var device in AudioCaptureService.GetRenderDevices()) AudioDevices.Add(device);
+        SelectedAudioDevice = AudioDevices.FirstOrDefault(d => d.Id == currentId) ?? AudioDevices.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    private void OpenSettingsFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppSettings.SettingsDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppSettings.SettingsDirectory}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
+        {
+            StatusDetail = ex.Message;
+        }
+    }
+
+    // ------------------------------------------------------------------ Pipeline
+
+    private async Task EnsureModelsReadyAsync(CancellationToken ct)
+    {
+        await _modelGate.WaitAsync(ct);
+        AppStatus before = Status;
+        try
+        {
+            string whisperPath = AppSettings.ResolvePath(WhisperModelPath);
+            string llmPath = AppSettings.ResolvePath(LlmModelPath);
+            int threads = Math.Clamp(CpuThreads, 1, Environment.ProcessorCount);
+
+            if (!File.Exists(whisperPath))
+                throw new FileNotFoundException($"Whisper model not found:\n{whisperPath}\nRun scripts\\download-models.ps1 or browse to the file in Setup.");
+            if (!File.Exists(llmPath))
+                throw new FileNotFoundException($"LLM model not found:\n{llmPath}\nRun scripts\\download-models.ps1 or browse to the file in Setup.");
+
+            SetStatus(AppStatus.LoadingModels, "Loading Whisper speech model…");
+            string vocabulary = WhisperTranscriptionService.BuildVocabularyPrompt(CvText, JobDescriptionText);
+            await _whisper.LoadAsync(whisperPath, threads, vocabulary, ct);
+
+            SetStatus(AppStatus.LoadingModels, "Loading language model (first time can take ~10-30 s)…");
+            await _llm.LoadAsync(new LlmLoadOptions(llmPath, ContextSize, threads, GpuLayerCount), ct);
+
+            SetStatus(AppStatus.LoadingModels, "Caching CV + job description in the model (KV cache warm-up)…");
+            await _llm.WarmupAsync(BuildSystemPrompt(), ct);
+        }
+        finally
+        {
+            _modelGate.Release();
+            if (Status == AppStatus.LoadingModels)
+                SetStatus(before == AppStatus.LoadingModels ? AppStatus.Idle : before, string.Empty);
+        }
+    }
+
+    private async Task HandleUtteranceAsync(float[] samples, bool forced)
+    {
+        if (_disposed || !_whisper.IsLoaded) return;
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            string text = await _whisper.TranscribeAsync(samples, _lifetime.Token);
+            double sttSeconds = sw.Elapsed.TotalSeconds;
+
+            Ui(() =>
+            {
+                IsSpeechActive = false;
+                PartialTranscript = string.Empty;
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    if (Status == AppStatus.Listening) StatusDetail = "Heard audio but no clear speech.";
+                    return;
+                }
+
+                // If the speaker paused mid-question while we were still answering, treat it as one question.
+                bool continuing = !_generationTask.IsCompleted && !string.IsNullOrEmpty(_activeQuestion);
+                _lastHeardText = continuing ? $"{_activeQuestion} {text}" : text;
+                LiveTranscript = _lastHeardText;
+                LatencyText = $"speech→text {sttSeconds:0.0}s";
+
+                if (forced || (AutoAnswer && (!SmartFilter || continuing || LooksLikeQuestion(text))))
+                {
+                    StartAnswer(_lastHeardText, mergeWithActive: false);
+                }
+                else
+                {
+                    StatusDetail = AutoAnswer
+                        ? "Not a question (smart filter) — press Trigger Now to answer anyway."
+                        : "Auto-answer is off — press Trigger Now to answer.";
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Ui(() => SetStatus(AppStatus.Error, $"Transcription failed: {ex.Message}"));
+            Debug.WriteLine(ex);
+        }
+    }
+
+    private async Task HandlePartialAsync(float[] samples)
+    {
+        if (_disposed || !LivePartials || !_whisper.IsLoaded) return;
+        // Never queue partials and never compete with the LLM while it is producing an answer.
+        if (!_generationTask.IsCompleted) return;
+        if (Interlocked.Exchange(ref _partialPending, 1) == 1) return;
+        try
+        {
+            string? text = await _whisper.TryTranscribePartialAsync(samples, _lifetime.Token);
+            if (!string.IsNullOrWhiteSpace(text))
+                Ui(() => { if (IsSpeechActive) PartialTranscript = text; });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Partial transcription failed: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _partialPending, 0);
+        }
+    }
+
+    /// <summary>Cancel whatever is being generated and start answering <paramref name="question"/>. UI thread only.</summary>
+    private void StartAnswer(string question, bool mergeWithActive)
+    {
+        if (!_llm.IsLoaded)
+        {
+            SetStatus(AppStatus.Error, "Models are not loaded yet. Click Save & Warmup Cache or Start Listening.");
+            return;
+        }
+
+        if (mergeWithActive && !string.IsNullOrEmpty(_activeQuestion)) question = $"{_activeQuestion} {question}";
+
+        CancelGeneration();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _generationCts = cts;
+        int id = ++_generationId;
+        _activeQuestion = question;
+
+        QuickResponse = string.Empty;
+        DeepResponse = string.Empty;
+        SetStatus(AppStatus.Thinking, string.Empty);
+
+        string systemPrompt = BuildSystemPrompt();
+        var history = _turns.TakeLast(Math.Max(0, HistoryTurns)).ToList();
+        int maxTokens = MaxTokens;
+        float temperature = (float)Temperature;
+
+        _generationTask = RunGenerationAsync(id, question, systemPrompt, history, maxTokens, temperature, cts);
+    }
+
+    private async Task RunGenerationAsync(int id, string question, string systemPrompt, List<ConversationTurn> history,
+        int maxTokens, float temperature, CancellationTokenSource cts)
+    {
+        var parser = new DualResponseParser();
+        bool firstPiece = true;
+        try
+        {
+            var stats = await _llm.GenerateAsync(systemPrompt, question, history, maxTokens, temperature, piece =>
+            {
+                var (quick, deep) = parser.Append(piece);
+                Ui(() =>
+                {
+                    if (id != _generationId) return;
+                    if (firstPiece)
+                    {
+                        firstPiece = false;
+                        SetStatus(AppStatus.Streaming, string.Empty);
+                    }
+                    QuickResponse = quick;
+                    DeepResponse = deep;
+                });
+            }, cts.Token);
+
+            var (finalQuick, finalDeep) = parser.Complete();
+            Ui(() =>
+            {
+                if (id != _generationId) return;
+                QuickResponse = finalQuick;
+                DeepResponse = finalDeep;
+                _turns.Add(new ConversationTurn(question, finalQuick, finalDeep, DateTime.Now));
+                if (_turns.Count > 20) _turns.RemoveAt(0);
+
+                double tps = stats.GeneratedTokens / Math.Max(0.001, (stats.Total - stats.TimeToFirstToken).TotalSeconds);
+                string stt = LatencyText.StartsWith("speech", StringComparison.Ordinal) ? LatencyText.Split(" · ")[0] + " · " : string.Empty;
+                LatencyText = $"{stt}first word {stats.TimeToFirstToken.TotalSeconds:0.0}s · {tps:0} tok/s";
+                _activeQuestion = string.Empty;
+                SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle, string.Empty);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer question, Clear, or app shutdown.
+        }
+        catch (Exception ex)
+        {
+            Ui(() =>
+            {
+                if (id != _generationId) return;
+                _activeQuestion = string.Empty;
+                SetStatus(AppStatus.Error, $"Answer failed: {ex.Message}");
+            });
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            cts.Dispose();
+            Ui(() => { if (ReferenceEquals(_generationCts, cts)) _generationCts = null; });
+        }
+    }
+
+    private void CancelGeneration()
+    {
+        try
+        {
+            _generationCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        _generationCts = null;
+    }
+
+    private void StopListening()
+    {
+        _audio.Stop();
+        IsListening = false;
+        IsSpeechActive = false;
+        AudioLevel = 0;
+        PartialTranscript = string.Empty;
+        SetStatus(AppStatus.Idle, "Stopped listening.");
+    }
+
+    private void ApplyAudioSettings()
+    {
+        _audio.SilenceThreshold = (float)SilenceThreshold;
+        _audio.PauseTriggerMs = PauseTriggerMs;
+        _audio.MinSpeechMs = MinSpeechMs;
+        _audio.EmitPartials = LivePartials;
+    }
+
+    private string BuildSystemPrompt() => PromptBuilder.BuildSystemPrompt(CvText, JobDescriptionText, ExtraNotes);
+
+    private void OnAudioLevel(float rms)
+    {
+        long now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _lastLevelUiTick) < 50 && rms > 0) return;
+        Interlocked.Exchange(ref _lastLevelUiTick, now);
+        // Map RMS to a perceptual 0..1 meter (-60 dB .. 0 dB).
+        double db = 20 * Math.Log10(Math.Max(rms, 1e-6));
+        double level = Math.Clamp((db + 60) / 60, 0, 1);
+        Ui(() => AudioLevel = level);
+    }
+
+    private void OnSpeechStarted() => Ui(() =>
+    {
+        IsSpeechActive = true;
+        PartialTranscript = "…";
+    });
+
+    // Questions and requests: "?", interrogatives, or imperative prompts like "tell me", "walk me through".
+    [GeneratedRegex(@"\?|^\s*(so|and|okay|ok|right|well|now|alright)?[\s,]*(what|why|how|when|where|which|who|whose|can|could|would|will|do|does|did|have|has|are|is|were|was|should|shall|may)\b|\b(tell me|walk me|talk me|describe|explain|share|give me|talk about|take me through|elaborate|example of|your experience|how would you|what would you|have you ever|do you have|are you familiar|why do you|why should)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuestionRegex();
+
+    public static bool LooksLikeQuestion(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (QuestionRegex().IsMatch(text)) return true;
+        int words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        return words >= 14; // a long statement usually expects a response
+    }
+
+    // ------------------------------------------------------------------ Helpers
+
+    private void SetStatus(AppStatus status, string detail)
+    {
+        Status = status;
+        StatusText = status switch
+        {
+            AppStatus.Idle => "IDLE",
+            AppStatus.LoadingModels => "LOADING MODELS",
+            AppStatus.Listening => "LISTENING",
+            AppStatus.Thinking => "THINKING",
+            AppStatus.Streaming => "STREAMING",
+            AppStatus.Error => "ERROR",
+            _ => status.ToString().ToUpperInvariant(),
+        };
+        if (!string.IsNullOrEmpty(detail) || status is AppStatus.Thinking or AppStatus.Streaming) StatusDetail = detail;
+    }
+
+    private void Ui(Action action)
+    {
+        if (_disposed) return;
+        if (_dispatcher.CheckAccess()) action();
+        else _dispatcher.BeginInvoke(action, DispatcherPriority.Normal);
+    }
+
+    private void CopyToClipboard(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Clipboard.SetText(text);
+                StatusDetail = "Copied to clipboard.";
+                return;
+            }
+            catch (COMException)
+            {
+                Thread.Sleep(30); // clipboard briefly locked by another app
+            }
+        }
+        StatusDetail = "Clipboard is busy — try again.";
+    }
+
+    private async Task<string?> PickDocumentAsync(string title)
+    {
+        var dialog = new OpenFileDialog { Title = title, Filter = DocumentTextLoader.FileDialogFilter, CheckFileExists = true };
+        if (dialog.ShowDialog() != true) return null;
+        try
+        {
+            return await DocumentTextLoader.LoadAsync(dialog.FileName);
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            SetStatus(AppStatus.Error, $"Could not read file: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static string? PickFile(string title, string filter, string current)
+    {
+        var dialog = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true };
+        try
+        {
+            string resolved = AppSettings.ResolvePath(current);
+            string? dir = Path.GetDirectoryName(resolved);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) dialog.InitialDirectory = dir;
+        }
+        catch (ArgumentException)
+        {
+        }
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    /// <summary>Copy the view-model state into settings and write settings.json.</summary>
+    public void SaveSettings()
+    {
+        _settings.CvText = CvText;
+        _settings.JobDescriptionText = JobDescriptionText;
+        _settings.ExtraNotes = ExtraNotes;
+        _settings.AudioDeviceId = SelectedAudioDevice?.Id ?? string.Empty;
+        _settings.WhisperModelPath = WhisperModelPath;
+        _settings.LlmModelPath = LlmModelPath;
+        _settings.SilenceThreshold = SilenceThreshold;
+        _settings.PauseTriggerMs = PauseTriggerMs;
+        _settings.MinSpeechMs = MinSpeechMs;
+        _settings.CpuThreads = CpuThreads;
+        _settings.MaxTokens = MaxTokens;
+        _settings.ContextSize = ContextSize;
+        _settings.GpuLayerCount = GpuLayerCount;
+        _settings.Temperature = Temperature;
+        _settings.HistoryTurns = HistoryTurns;
+        _settings.AutoAnswer = AutoAnswer;
+        _settings.SmartFilter = SmartFilter;
+        _settings.LivePartials = LivePartials;
+        _settings.InvisibleMode = IsInvisible;
+        _settings.Topmost = IsTopmost;
+        _settings.HideFromTaskbar = HideFromTaskbar;
+        _settings.Opacity = WindowOpacity;
+        try
+        {
+            _settings.Save();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusDetail = $"Could not save settings: {ex.Message}";
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _audio.Dispose();
+        try { _lifetime.Cancel(); } catch (ObjectDisposedException) { }
+        CancelGeneration();
+        try
+        {
+            await _generationTask.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+        }
+
+        _llm.Dispose();
+        await _whisper.DisposeAsync();
+        _lifetime.Dispose();
+        _modelGate.Dispose();
+    }
+}

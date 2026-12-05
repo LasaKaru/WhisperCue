@@ -1,0 +1,8 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+# Large local model files (download with scripts/download-models.ps1)
+*.gguf
+*.bin
