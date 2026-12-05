@@ -24,6 +24,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _modelGate = new(1, 1);
 
+    /// <summary>A new utterance starting this soon after the previous one ended is the same speaker continuing.</summary>
+    private const int ContinuationGapMs = 2500;
+
     private CancellationTokenSource? _generationCts;
     private Task _generationTask = Task.CompletedTask;
     private int _generationId;
@@ -63,7 +66,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         _audio.LevelChanged += OnAudioLevel;
         _audio.SpeechStarted += OnSpeechStarted;
-        _audio.UtteranceReady += samples => _ = HandleUtteranceAsync(samples, forced: false);
+        _audio.UtteranceReady += segment => _ = HandleUtteranceAsync(segment, forced: false);
         _audio.PartialAudioReady += samples => _ = HandlePartialAsync(samples);
         _audio.CaptureFailed += message => Ui(() =>
         {
@@ -182,7 +185,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private async Task TriggerNowAsync()
     {
-        float[]? buffered = _audio.IsCapturing ? _audio.ForceFlush() : null;
+        SpeechSegment? buffered = _audio.IsCapturing ? _audio.ForceFlush() : null;
         if (buffered is not null)
         {
             await HandleUtteranceAsync(buffered, forced: true);
@@ -191,7 +194,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         if (!string.IsNullOrWhiteSpace(_lastHeardText))
         {
-            StartAnswer(_lastHeardText, mergeWithActive: false);
+            StartAnswer(_lastHeardText, continuesActive: false);
         }
         else
         {
@@ -253,7 +256,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _lastHeardText = question;
         LiveTranscript = question;
         PartialTranscript = string.Empty;
-        StartAnswer(question, mergeWithActive: false);
+        StartAnswer(question, continuesActive: false);
     }
 
     [RelayCommand]
@@ -348,13 +351,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private async Task HandleUtteranceAsync(float[] samples, bool forced)
+    private async Task HandleUtteranceAsync(SpeechSegment segment, bool forced)
     {
         if (_disposed || !_whisper.IsLoaded) return;
         try
         {
             var sw = Stopwatch.StartNew();
-            string text = await _whisper.TranscribeAsync(samples, _lifetime.Token);
+            string text = await _whisper.TranscribeAsync(segment.Samples, _lifetime.Token);
             double sttSeconds = sw.Elapsed.TotalSeconds;
 
             Ui(() =>
@@ -367,15 +370,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     return;
                 }
 
-                // If the speaker paused mid-question while we were still answering, treat it as one question.
-                bool continuing = !_generationTask.IsCompleted && !string.IsNullOrEmpty(_activeQuestion);
+                // The speaker paused briefly mid-question while we had started answering: treat it as one question.
+                // A longer gap means a new question, even if the previous answer is still streaming.
+                bool continuing = !_generationTask.IsCompleted
+                                  && !string.IsNullOrEmpty(_activeQuestion)
+                                  && segment.GapBeforeMs <= ContinuationGapMs;
                 _lastHeardText = continuing ? $"{_activeQuestion} {text}" : text;
                 LiveTranscript = _lastHeardText;
                 LatencyText = $"speech→text {sttSeconds:0.0}s";
 
                 if (forced || (AutoAnswer && (!SmartFilter || continuing || LooksLikeQuestion(text))))
                 {
-                    StartAnswer(_lastHeardText, mergeWithActive: false);
+                    StartAnswer(_lastHeardText, continuesActive: continuing);
                 }
                 else
                 {
@@ -420,8 +426,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    /// <summary>Cancel whatever is being generated and start answering <paramref name="question"/>. UI thread only.</summary>
-    private void StartAnswer(string question, bool mergeWithActive)
+    /// <summary>
+    /// Cancel whatever is being generated and start answering <paramref name="question"/>. UI thread only.
+    /// <paramref name="continuesActive"/>: the question is the in-progress one plus more words (not a new question).
+    /// </summary>
+    private void StartAnswer(string question, bool continuesActive)
     {
         if (!_llm.IsLoaded)
         {
@@ -429,7 +438,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        if (mergeWithActive && !string.IsNullOrEmpty(_activeQuestion)) question = $"{_activeQuestion} {question}";
+        // A new question is replacing an answer that is still streaming: keep what was already shown in the
+        // history, otherwise a follow-up such as "can you go deeper on that?" has nothing to refer to.
+        if (!continuesActive && !_generationTask.IsCompleted && !string.IsNullOrEmpty(_activeQuestion)
+            && !string.IsNullOrWhiteSpace(QuickResponse) && _activeQuestion != question)
+        {
+            _turns.Add(new ConversationTurn(_activeQuestion, QuickResponse, DeepResponse, DateTime.Now));
+        }
 
         CancelGeneration();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);

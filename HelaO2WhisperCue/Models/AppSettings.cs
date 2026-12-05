@@ -37,8 +37,8 @@ public sealed class AppSettings
     public int MaxTokens { get; set; } = 280;
     public int ContextSize { get; set; } = 4096;
     public int GpuLayerCount { get; set; } = 0;
-    public double Temperature { get; set; } = 0.4;
-    public int HistoryTurns { get; set; } = 2;
+    public double Temperature { get; set; } = 0.2;
+    public int HistoryTurns { get; set; } = 1;
 
     // ----- Behaviour -----
     public bool AutoAnswer { get; set; } = true;
@@ -113,7 +113,7 @@ public sealed class AppSettings
         MaxTokens = Math.Clamp(MaxTokens, 64, 1024);
         ContextSize = Math.Clamp(ContextSize, 2048, 32768);
         GpuLayerCount = Math.Clamp(GpuLayerCount, 0, 999);
-        Temperature = Math.Clamp(double.IsFinite(Temperature) ? Temperature : 0.4, 0.0, 1.5);
+        Temperature = Math.Clamp(double.IsFinite(Temperature) ? Temperature : 0.2, 0.0, 1.5);
         HistoryTurns = Math.Clamp(HistoryTurns, 0, 6);
         Opacity = Math.Clamp(double.IsFinite(Opacity) ? Opacity : 0.95, 0.4, 1.0);
         WindowWidth = Math.Clamp(double.IsFinite(WindowWidth) ? WindowWidth : 780, 420, 4000);

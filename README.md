@@ -71,8 +71,8 @@ Only the *other* side is captured (the loopback of your speakers), so your own v
 | Pause trigger | 1200 ms | Lower is faster but may cut in when the speaker pauses mid-sentence. |
 | Min speech | 900 ms | Shorter utterances are ignored. |
 | Max tokens | 280 | Upper limit on answer length. |
-| Temperature | 0.40 | Lower gives answers that stick closer to the CV. |
-| History turns | 2 | Earlier Q&A pairs given to the model so follow-up questions have context. |
+| Temperature | 0.20 | Lower gives answers that stick closer to the CV. In testing, 0.4 sometimes invented details. |
+| History turns | 1 | The previous Q&A, included only when the question is a follow-up ("can you go deeper on that?"). |
 | CPU threads | cores ÷ 2 | Shared by Whisper and the LLM. |
 | GPU layers | 0 | See **GPU acceleration**. |
 | Context size | 4096 | Raise to 8192 for very long CVs or JDs (uses ~300 MB more RAM). |
@@ -81,22 +81,33 @@ Only the *other* side is captured (the loopback of your speakers), so your own v
 
 Settings, including your CV and JD, are saved locally to `%LocalAppData%\HelaO2WhisperCue\settings.json`. Unexpected errors are logged to `error.log` in the same folder.
 
-## Speed and accuracy
+## Speed and accuracy (measured)
 
-On a typical 8-core laptop CPU (no GPU):
+End-to-end test: a 151-second simulated interview, 9 interviewer lines (synthetic voice, light background noise, 48 kHz stereo like Windows loopback). It ran through the app's real audio pipeline, voice detection, Whisper and LLM code on a **4-vCPU cloud machine, CPU only**, with the default models (Whisper small.en + Qwen2.5-3B Q4_K_M):
 
-| Step | Default models | `-Light` models |
-|---|---|---|
-| Speech → text (5 s question) | ~0.8–1.5 s | ~0.3–0.6 s |
-| First word of the answer | ~0.3–0.8 s | ~0.2–0.4 s |
-| Streaming speed | ~10–18 words/s | ~20–30 words/s |
+| Measure | Result |
+|---|---|
+| Transcription word accuracy | **100%** (every question word-perfect, including *CI/CD*, *Kafka*, *microservices*) |
+| Small talk ("Okay, great.") | ignored, so the answer on screen was not replaced |
+| Speech → text | 2.3–4.2 s per question |
+| First word on screen, after the interviewer stops talking | **3.6–6.9 s** (includes the 1.2 s pause wait) |
+| Quick answer complete | 7.7–11 s |
+| Generation speed | ~8.5 tokens/s |
+| Numbers or companies not in the CV | none in the final run |
+| "Have you used Kafka?" (not in the CV) | answered honestly: "I haven't used Kafka in production, but…" |
+
+A typical 8-core laptop is roughly 2× faster than this test machine, and a GPU (below) much faster again. If it feels slow, use the `-Light` models or enable the GPU.
+
+**Accuracy notes.** With the 3B model, the QUICK answers were reliably accurate. The DEEP bullets are always real CV facts, but on some questions they cite a loosely related CV line instead of the best one. A 7B model fixes most of this if your PC can run it (see *GPU acceleration*).
 
 What the app does to keep latency and accuracy good:
 
 - **KV-cache prefix reuse.** The instructions, CV and JD are decoded once. For each new question only the question itself is processed.
-- **Single-pass dual answer.** One generation produces `[QUICK]` first, then `[DEEP]`. The quick card fills first, and the parser routes tokens to each card as they arrive.
+- **Short Whisper window.** Utterances under 15 s use a 768-frame audio context instead of 30 s, which halved transcription time with no accuracy loss in testing.
+- **Single-pass dual answer.** One generation produces `[QUICK]` first, then `[DEEP]`. The quick card fills first, and generation stops after the third bullet.
 - **Whisper vocabulary prompt.** Technical terms from your CV and JD (for example *Kubernetes*, *C#*, *.NET*, *PostgreSQL*) are passed to Whisper so it spells them correctly.
-- **Grounding rules.** The model is told to use only facts from your CV and never invent employers, dates or numbers.
+- **Grounding rules.** The model must use only CV facts, keep each fact with the company it belongs to, and say honestly when a skill isn't in the CV.
+- **Follow-ups.** If a new question arrives while an answer is still streaming, what was already shown is kept as context, so "can you go deeper on that?" works.
 
 ### GPU acceleration (optional, faster)
 

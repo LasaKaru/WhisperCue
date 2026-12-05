@@ -219,8 +219,10 @@ public sealed class LocalLlmService : IDisposable
                     break;
                 }
 
-                // Three DEEP bullets is the requested format; a fourth means the model is rambling.
-                if (DualResponseParser.CountDeepBullets(current) > 3)
+                // Three DEEP bullets is the requested format: stop as soon as the third one is finished
+                // (or a fourth starts) instead of letting a small model ramble on.
+                int bullets = DualResponseParser.CountDeepBullets(current);
+                if (bullets > 3 || (bullets == 3 && current.EndsWith('\n')))
                 {
                     generated++;
                     break;
@@ -297,13 +299,7 @@ public sealed class LocalLlmService : IDisposable
     {
         var template = new LLamaTemplate(weights) { AddAssistant = question is not null };
         template.Add("system", systemPrompt);
-        foreach (var turn in history)
-        {
-            template.Add("user", turn.Question);
-            string answer = $"{PromptBuilder.QuickTag}\n{turn.QuickAnswer}\n{PromptBuilder.DeepTag}\n{turn.DeepAnswer}";
-            template.Add("assistant", answer);
-        }
-        if (question is not null) template.Add("user", question);
+        if (question is not null) template.Add("user", PromptBuilder.BuildUserMessage(question, history));
         return Encoding.UTF8.GetString(template.Apply());
     }
 

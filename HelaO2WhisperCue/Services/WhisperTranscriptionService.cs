@@ -18,15 +18,24 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         "subtitles by the amara.org community", "please subscribe.",
     };
 
+    /// <summary>
+    /// Whisper always encodes a 30 s window (1500 frames), even for a 4 s question. A 768-frame window covers
+    /// 15.3 s of audio and halves transcription time with no measurable accuracy loss on interview questions
+    /// (512 started to drop words). Longer utterances use the full window.
+    /// </summary>
+    private const int FastAudioContext = 768;
+    private const int FastWindowSamples = AudioCaptureService.TargetSampleRate * 15;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private WhisperFactory? _factory;
     private WhisperProcessor? _processor;
+    private WhisperProcessor? _fastProcessor;
     private string _loadedPath = string.Empty;
     private int _threads;
     private string _prompt = string.Empty;
     private bool _disposed;
 
-    public bool IsLoaded => _processor is not null;
+    public bool IsLoaded => _processor is not null && _fastProcessor is not null;
 
     /// <summary>Load (or reload) the model. No-op when the same model/threads/prompt are already active.</summary>
     public async Task LoadAsync(string modelPath, int threads, string vocabularyPrompt, CancellationToken ct)
@@ -39,15 +48,11 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         try
         {
             bool sameModel = _factory is not null && string.Equals(_loadedPath, modelPath, StringComparison.OrdinalIgnoreCase);
-            if (sameModel && _threads == threads && _prompt == vocabularyPrompt && _processor is not null) return;
+            if (sameModel && _threads == threads && _prompt == vocabularyPrompt && IsLoaded) return;
 
             await Task.Run(async () =>
             {
-                if (_processor is not null)
-                {
-                    await _processor.DisposeAsync().ConfigureAwait(false);
-                    _processor = null;
-                }
+                await DisposeProcessorsAsync().ConfigureAwait(false);
 
                 if (!sameModel)
                 {
@@ -56,17 +61,8 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
                     _loadedPath = modelPath;
                 }
 
-                var builder = _factory!.CreateBuilder()
-                    .WithLanguage("en")
-                    .WithThreads(Math.Max(1, threads))
-                    .WithNoContext()
-                    .WithSingleSegment()
-                    .WithGreedySamplingStrategy(_ => { });
-
-                if (!string.IsNullOrWhiteSpace(vocabularyPrompt))
-                    builder = builder.WithPrompt(vocabularyPrompt);
-
-                _processor = builder.Build();
+                _processor = CreateBuilder(_factory!, threads, vocabularyPrompt).Build();
+                _fastProcessor = CreateBuilder(_factory!, threads, vocabularyPrompt).WithAudioContextSize(FastAudioContext).Build();
                 _threads = threads;
                 _prompt = vocabularyPrompt;
             }, ct).ConfigureAwait(false);
@@ -75,6 +71,28 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    private static WhisperProcessorBuilder CreateBuilder(WhisperFactory factory, int threads, string vocabularyPrompt)
+    {
+        var builder = factory.CreateBuilder()
+            .WithLanguage("en")
+            .WithThreads(Math.Max(1, threads))
+            .WithNoContext()
+            .WithSingleSegment()
+            .WithGreedySamplingStrategy(_ => { });
+
+        if (!string.IsNullOrWhiteSpace(vocabularyPrompt))
+            builder = builder.WithPrompt(vocabularyPrompt);
+        return builder;
+    }
+
+    private async Task DisposeProcessorsAsync()
+    {
+        if (_processor is not null) await _processor.DisposeAsync().ConfigureAwait(false);
+        if (_fastProcessor is not null) await _fastProcessor.DisposeAsync().ConfigureAwait(false);
+        _processor = null;
+        _fastProcessor = null;
     }
 
     /// <summary>Transcribe a finished utterance. Waits for any partial transcription in progress.</summary>
@@ -107,7 +125,9 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
 
     private async Task<string> RunAsync(float[] samples, CancellationToken ct)
     {
-        var processor = _processor ?? throw new InvalidOperationException("Whisper model is not loaded.");
+        if (_processor is null || _fastProcessor is null) throw new InvalidOperationException("Whisper model is not loaded.");
+        // Leave a margin below the 15.3 s the fast window covers so the end of a question is never cut.
+        var processor = samples.Length <= FastWindowSamples ? _fastProcessor : _processor;
 
         // whisper.cpp rejects very short input; pad to just over one second.
         const int minSamples = AudioCaptureService.TargetSampleRate + AudioCaptureService.TargetSampleRate / 10;
@@ -198,6 +218,8 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         "Strong", "Good", "Excellent", "Knowledge", "Ability", "Work", "Working", "Using", "Developed",
         "Led", "Managed", "Built", "Designed", "Senior", "Junior", "Lead", "Present", "Current", "Jan", "Feb",
         "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec",
+        "Engineer", "Engineers", "Engineering", "Software", "Science", "University", "Platform", "Developer",
+        "Manager", "Nice", "Education", "Summary", "Profile", "Projects", "Project",
     };
 
     [GeneratedRegex(@"\[[^\]]*\]|\([^\)]*\)|\*[^\*]*\*|♪+")]
@@ -216,8 +238,7 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_processor is not null) await _processor.DisposeAsync().ConfigureAwait(false);
-            _processor = null;
+            await DisposeProcessorsAsync().ConfigureAwait(false);
             _factory?.Dispose();
             _factory = null;
         }

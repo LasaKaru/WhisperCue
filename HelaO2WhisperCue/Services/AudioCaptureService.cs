@@ -11,6 +11,13 @@ public sealed record AudioDeviceInfo(string Id, string Name)
 }
 
 /// <summary>
+/// One finished utterance (16 kHz mono float). <paramref name="GapBeforeMs"/> is the silence between the end of the
+/// previous utterance and the start of this one (int.MaxValue for the first), used to tell "the speaker kept talking"
+/// apart from "a new question".
+/// </summary>
+public sealed record SpeechSegment(float[] Samples, int GapBeforeMs);
+
+/// <summary>
 /// Captures what the selected speakers/headphones play (WASAPI loopback = the other people on the call),
 /// converts it to 16 kHz mono float, and runs an energy-based voice activity detector that emits a
 /// complete utterance whenever the speaker pauses.
@@ -37,6 +44,8 @@ public sealed class AudioCaptureService : IDisposable
     private int _voicedMs;
     private long _lastVoiceTick;
     private long _lastPartialTick;
+    private long _previousSpeechEndTick = long.MinValue;
+    private int _currentGapMs = int.MaxValue;
     private int _samplesAtLastVoice;
 
     private MMDeviceEnumerator? _enumerator;
@@ -51,8 +60,8 @@ public sealed class AudioCaptureService : IDisposable
 
     /// <summary>RMS level of the latest 30 ms frame (0..1).</summary>
     public event Action<float>? LevelChanged;
-    /// <summary>A complete utterance (16 kHz mono float) ready for transcription.</summary>
-    public event Action<float[]>? UtteranceReady;
+    /// <summary>A complete utterance ready for transcription.</summary>
+    public event Action<SpeechSegment>? UtteranceReady;
     /// <summary>Snapshot of the utterance still in progress, for live partial transcripts.</summary>
     public event Action<float[]>? PartialAudioReady;
     public event Action? SpeechStarted;
@@ -156,14 +165,14 @@ public sealed class AudioCaptureService : IDisposable
     /// "Trigger now": return whatever speech is buffered (even mid-sentence) and reset the detector.
     /// Returns null when nothing useful is buffered.
     /// </summary>
-    public float[]? ForceFlush()
+    public SpeechSegment? ForceFlush()
     {
         lock (_sync)
         {
             if (!_inSpeech || _speech.Count < TargetSampleRate / 3) return null;
-            float[] samples = _speech.ToArray();
+            var segment = new SpeechSegment(_speech.ToArray(), _currentGapMs);
             EndSpeech();
-            return samples;
+            return segment;
         }
     }
 
@@ -292,7 +301,7 @@ public sealed class AudioCaptureService : IDisposable
         float rms = (float)Math.Sqrt(sumSquares / frame.Length);
         LevelChanged?.Invoke(rms);
 
-        float[]? utterance = null;
+        SpeechSegment? utterance = null;
         float[]? partial = null;
         bool started = false;
         long now = Environment.TickCount64;
@@ -306,6 +315,9 @@ public sealed class AudioCaptureService : IDisposable
                 {
                     _inSpeech = true;
                     started = true;
+                    _currentGapMs = _previousSpeechEndTick == long.MinValue
+                        ? int.MaxValue
+                        : (int)Math.Min(int.MaxValue, now - _previousSpeechEndTick);
                     _speech.Clear();
                     AppendPreRoll();
                     _speech.AddRange(frame);
@@ -333,10 +345,12 @@ public sealed class AudioCaptureService : IDisposable
                 int lengthMs = _speech.Count * 1000 / TargetSampleRate;
                 if (lengthMs >= MaxUtteranceMs)
                 {
-                    utterance = _speech.ToArray();
+                    utterance = new SpeechSegment(_speech.ToArray(), _currentGapMs);
                     EndSpeech();
                 }
-                else if (EmitPartials && now - _lastPartialTick >= PartialIntervalMs && lengthMs >= 1500)
+                // Only while the speaker is actually talking: a partial started during the closing pause would
+                // occupy Whisper just when the final transcript needs it.
+                else if (EmitPartials && _lastVoiceTick == now && now - _lastPartialTick >= PartialIntervalMs && lengthMs >= 1500)
                 {
                     _lastPartialTick = now;
                     partial = _speech.ToArray();
@@ -351,7 +365,7 @@ public sealed class AudioCaptureService : IDisposable
 
     private void OnSilenceTick()
     {
-        float[]? utterance = null;
+        SpeechSegment? utterance = null;
         lock (_sync)
         {
             if (!_inSpeech) return;
@@ -362,7 +376,7 @@ public sealed class AudioCaptureService : IDisposable
             {
                 // Keep a little trailing silence (helps Whisper end the sentence) but drop the rest.
                 int keep = Math.Min(_speech.Count, _samplesAtLastVoice + TargetSampleRate * TrailingSilenceKeepMs / 1000);
-                utterance = _speech.GetRange(0, keep).ToArray();
+                utterance = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs);
             }
             EndSpeech();
         }
@@ -374,6 +388,7 @@ public sealed class AudioCaptureService : IDisposable
 
     private void EndSpeech()
     {
+        if (_inSpeech) _previousSpeechEndTick = _lastVoiceTick;
         _inSpeech = false;
         _speech.Clear();
         _voicedMs = 0;
@@ -407,6 +422,8 @@ public sealed class AudioCaptureService : IDisposable
         {
             EndSpeech();
             _frameFill = 0;
+            _previousSpeechEndTick = long.MinValue;
+            _currentGapMs = int.MaxValue;
         }
     }
 

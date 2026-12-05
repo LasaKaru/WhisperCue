@@ -77,6 +77,11 @@ public sealed partial class DualResponseParser
         s = s.Replace("**", string.Empty).Trim('\r', '\n', ' ');
         // Normalise "* " / "• " / "1. " bullets to "• ".
         s = BulletPrefixRegex().Replace(s, "• ");
+        // Source tags small models like to add: "• [MY CV] ...", "(JD: Mentor engineers)".
+        s = BulletLabelRegex().Replace(s, "• ");
+        s = SourceNoteRegex().Replace(s, string.Empty);
+        // A bullet marker with no text yet (the model was stopped at, or is about to write, the next bullet).
+        s = DanglingBulletRegex().Replace(s, string.Empty);
         return s.Trim();
     }
 
@@ -94,6 +99,15 @@ public sealed partial class DualResponseParser
 
     [GeneratedRegex(@"(?m)^[ \t]*(?:[-*•]|\d+[.)])[ \t]+")]
     private static partial Regex BulletPrefixRegex();
+
+    [GeneratedRegex(@"(?m)^• *\[[^\]\n]{1,24}\] *:? *")]
+    private static partial Regex BulletLabelRegex();
+
+    [GeneratedRegex(@" *\((?:JD|Job Description|CV|My CV|Source)\b[^)\n]*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex SourceNoteRegex();
+
+    [GeneratedRegex(@"(?:\r?\n|^)[ \t]*(?:[-*•]|\d+[.)])?[ \t]*$")]
+    private static partial Regex DanglingBulletRegex();
 
     [GeneratedRegex(@"^\s*(?:quick(?: spoken)? answer|answer|say this)\s*:\s*", RegexOptions.IgnoreCase)]
     private static partial Regex LeadingLabelRegex();
