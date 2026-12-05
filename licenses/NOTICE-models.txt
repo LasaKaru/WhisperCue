@@ -1,0 +1,14 @@
+WhisperCue model files - third-party notices
+
+Qwen is licensed under the Qwen RESEARCH LICENSE AGREEMENT, Copyright (c) Alibaba Cloud. All Rights Reserved.
+  - qwen2.5-3b-instruct-q4_k_m.gguf (Qwen/Qwen2.5-3B-Instruct-GGUF, unmodified). See QWEN-RESEARCH-LICENSE.txt.
+    Non-commercial use only (research or evaluation); commercial use requires a license from Alibaba Cloud.
+
+Qwen2.5-1.5B-Instruct and Qwen2.5-7B-Instruct are licensed under the Apache License 2.0, Copyright (c) Alibaba Cloud.
+  - qwen2.5-1.5b-instruct-q4_k_m.gguf (Qwen/Qwen2.5-1.5B-Instruct-GGUF, unmodified)
+  - qwen2.5-7b-instruct-q4_k_m.gguf (quantized by bartowski/Qwen2.5-7B-Instruct-GGUF, unmodified; split into
+    .part1-.part3 only for GitHub's 2 GB file limit - join the parts byte-for-byte to restore the original file)
+  See APACHE-2.0-LICENSE.txt.
+
+Whisper models (ggml-base.en.bin, ggml-small.en.bin) are converted from OpenAI Whisper by the whisper.cpp project
+(ggerganov/whisper.cpp), unmodified. OpenAI Whisper is released under the MIT License, Copyright (c) 2022 OpenAI.

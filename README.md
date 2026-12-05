@@ -37,7 +37,9 @@ Meet/Teams audio ─► WASAPI loopback ─► 16 kHz mono ─► voice detector
 2. Unzip it, then right-click `download-models.ps1` and choose **Run with PowerShell**. It downloads the **Fast** profile (~2.2 GB) into `Models`.
 3. Run `HelaO2WhisperCue.exe`.
 
-The models are also in the [`models-v1` release](https://github.com/lasakaru/whispercue/releases/tag/models-v1) if you'd rather download them by hand. Put them in the `Models` folder next to the exe.
+The models are also in the [`models-v1` release](https://github.com/lasakaru/whispercue/releases/tag/models-v1) if you'd rather download them by hand. Put them in the `Models` folder next to the exe. The script falls back to Hugging Face if a file isn't on GitHub.
+
+> **Publishing the releases (repo owner, one time):** go to **Actions → Windows build → Run workflow**, tick **Publish GitHub releases**, and run it. GitHub's servers download the five models from Hugging Face, check each against `scripts/models.sha256`, and upload them to `models-v1` (the 7B model in 3 parts). They then build the CPU, Vulkan and CUDA zips and publish them as release `v1.0.0`. Without this, each push still builds the three zips, which you can download from that run's **Artifacts**.
 
 ### Option B: build from source
 

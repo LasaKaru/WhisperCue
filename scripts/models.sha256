@@ -1,0 +1,8 @@
+a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002  ggml-base.en.bin
+c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d  ggml-small.en.bin
+6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  qwen2.5-1.5b-instruct-q4_k_m.gguf
+626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d  qwen2.5-3b-instruct-q4_k_m.gguf
+65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423  qwen2.5-7b-instruct-q4_k_m.gguf
+97b65789f38152d7ba21e18b158223a1cd73e540800bb49aaca5b7bbcd4c1d6b  qwen2.5-7b-instruct-q4_k_m.gguf.part1
+4d0cc37ab55829b805488e1f15d0fe36394675bb41b1ec0cbaecf7f89c078869  qwen2.5-7b-instruct-q4_k_m.gguf.part2
+9c34675891c0f5211a11af822e2a8e9c1e1d83725ebb764d73e3c2f3be1e92fd  qwen2.5-7b-instruct-q4_k_m.gguf.part3
