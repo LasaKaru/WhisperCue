@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Dsp;
 using NAudio.Wave;
 
@@ -11,11 +12,12 @@ public sealed record AudioDeviceInfo(string Id, string Name)
 }
 
 /// <summary>
-/// One finished utterance (16 kHz mono float). <paramref name="GapBeforeMs"/> is the silence between the end of the
-/// previous utterance and the start of this one (int.MaxValue for the first), used to tell "the speaker kept talking"
-/// apart from "a new question".
+/// One utterance (16 kHz mono float). <paramref name="GapBeforeMs"/> is the silence between the end of the previous
+/// utterance and the start of this one (int.MaxValue for the first), used to tell "the speaker kept talking" apart
+/// from "a new question". <paramref name="UtteranceId"/> + <paramref name="Revision"/> identify exactly which speech a
+/// segment contains, so an early (speculative) transcription can be reused for the final one.
 /// </summary>
-public sealed record SpeechSegment(float[] Samples, int GapBeforeMs);
+public sealed record SpeechSegment(float[] Samples, int GapBeforeMs, long UtteranceId = 0, int Revision = 0);
 
 /// <summary>
 /// Captures what the selected speakers/headphones play (WASAPI loopback = the other people on the call),
@@ -45,6 +47,9 @@ public sealed class AudioCaptureService : IDisposable
     private long _lastVoiceTick;
     private long _lastPartialTick;
     private long _previousSpeechEndTick = long.MinValue;
+    private long _utteranceId;
+    private int _revision;
+    private bool _earlyPauseSent;
     private int _currentGapMs = int.MaxValue;
     private int _samplesAtLastVoice;
 
@@ -56,19 +61,34 @@ public sealed class AudioCaptureService : IDisposable
     private float[] _monoBuffer = Array.Empty<float>();
     private float[] _resampled = Array.Empty<float>();
     private Timer? _silenceTimer;
+    private DeviceNotifier? _notifier;
+    private bool _usingDefaultDevice;
+    private string _deviceId = string.Empty;
     private bool _disposed;
 
     /// <summary>RMS level of the latest 30 ms frame (0..1).</summary>
     public event Action<float>? LevelChanged;
     /// <summary>A complete utterance ready for transcription.</summary>
     public event Action<SpeechSegment>? UtteranceReady;
+    /// <summary>
+    /// The speaker went quiet for <see cref="EarlyPauseMs"/>: probably the end of the question, but not certain yet.
+    /// Used to start transcribing early; if the final <see cref="UtteranceReady"/> carries the same id and revision,
+    /// it contains exactly the same speech.
+    /// </summary>
+    public event Action<SpeechSegment>? SpeechPaused;
     /// <summary>Snapshot of the utterance still in progress, for live partial transcripts.</summary>
     public event Action<float[]>? PartialAudioReady;
     public event Action? SpeechStarted;
     public event Action<string>? CaptureFailed;
+    /// <summary>
+    /// The device being captured disappeared, or (when following the system default) the default output changed,
+    /// e.g. headphones plugged in mid-call. Raised on a COM thread: restart capture from another thread.
+    /// </summary>
+    public event Action? DeviceChanged;
 
     public float SilenceThreshold { get; set; } = 0.015f;
-    public int PauseTriggerMs { get; set; } = 1200;
+    public int PauseTriggerMs { get; set; } = 700;
+    public int EarlyPauseMs { get; set; } = 300;
     public int MinSpeechMs { get; set; } = 900;
     public bool EmitPartials { get; set; } = true;
     public int PartialIntervalMs { get; set; } = 1800;
@@ -107,6 +127,10 @@ public sealed class AudioCaptureService : IDisposable
         _enumerator = new MMDeviceEnumerator();
         _device = ResolveDevice(_enumerator, deviceId);
         DeviceName = _device.FriendlyName;
+        _deviceId = _device.ID;
+        _usingDefaultDevice = string.IsNullOrEmpty(deviceId) || !string.Equals(deviceId, _device.ID, StringComparison.Ordinal);
+        _notifier = new DeviceNotifier(this);
+        _enumerator.RegisterEndpointNotificationCallback(_notifier);
 
         _capture = new WasapiLoopbackCapture(_device);
         _sourceFormat = _capture.WaveFormat;
@@ -130,7 +154,7 @@ public sealed class AudioCaptureService : IDisposable
         _capture.RecordingStopped += OnRecordingStopped;
 
         // Loopback delivers no packets while nothing is playing, so pause detection runs on a timer.
-        _silenceTimer = new Timer(_ => OnSilenceTick(), null, 100, 100);
+        _silenceTimer = new Timer(_ => OnSilenceTick(), null, 50, 50);
 
         _capture.StartRecording();
         IsCapturing = true;
@@ -153,6 +177,11 @@ public sealed class AudioCaptureService : IDisposable
             _capture = null;
         }
 
+        if (_notifier is not null && _enumerator is not null)
+        {
+            try { _enumerator.UnregisterEndpointNotificationCallback(_notifier); } catch (System.Runtime.InteropServices.COMException) { }
+        }
+        _notifier = null;
         _device?.Dispose();
         _device = null;
         _enumerator?.Dispose();
@@ -170,7 +199,7 @@ public sealed class AudioCaptureService : IDisposable
         lock (_sync)
         {
             if (!_inSpeech || _speech.Count < TargetSampleRate / 3) return null;
-            var segment = new SpeechSegment(_speech.ToArray(), _currentGapMs);
+            var segment = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision);
             EndSpeech();
             return segment;
         }
@@ -315,6 +344,9 @@ public sealed class AudioCaptureService : IDisposable
                 {
                     _inSpeech = true;
                     started = true;
+                    _utteranceId++;
+                    _revision = 0;
+                    _earlyPauseSent = false;
                     _currentGapMs = _previousSpeechEndTick == long.MinValue
                         ? int.MaxValue
                         : (int)Math.Min(int.MaxValue, now - _previousSpeechEndTick);
@@ -340,12 +372,18 @@ public sealed class AudioCaptureService : IDisposable
                     _voicedMs += FrameMs;
                     _lastVoiceTick = now;
                     _samplesAtLastVoice = _speech.Count;
+                    if (_earlyPauseSent)
+                    {
+                        // Speaker resumed after an early pause: any early transcription is now stale.
+                        _earlyPauseSent = false;
+                        _revision++;
+                    }
                 }
 
                 int lengthMs = _speech.Count * 1000 / TargetSampleRate;
                 if (lengthMs >= MaxUtteranceMs)
                 {
-                    utterance = new SpeechSegment(_speech.ToArray(), _currentGapMs);
+                    utterance = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision);
                     EndSpeech();
                 }
                 // Only while the speaker is actually talking: a partial started during the closing pause would
@@ -366,20 +404,38 @@ public sealed class AudioCaptureService : IDisposable
     private void OnSilenceTick()
     {
         SpeechSegment? utterance = null;
+        SpeechSegment? early = null;
         lock (_sync)
         {
             if (!_inSpeech) return;
             long silentFor = Environment.TickCount64 - _lastVoiceTick;
-            if (silentFor < PauseTriggerMs) return;
+            if (silentFor < EarlyPauseMs) return;
 
-            if (_voicedMs >= MinSpeechMs)
+            // Keep a little trailing silence (helps Whisper end the sentence) but drop the rest.
+            int keep = Math.Min(_speech.Count, _samplesAtLastVoice + TargetSampleRate * TrailingSilenceKeepMs / 1000);
+
+            if (silentFor < PauseTriggerMs)
             {
-                // Keep a little trailing silence (helps Whisper end the sentence) but drop the rest.
-                int keep = Math.Min(_speech.Count, _samplesAtLastVoice + TargetSampleRate * TrailingSilenceKeepMs / 1000);
-                utterance = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs);
+                if (!_earlyPauseSent && _voicedMs >= MinSpeechMs)
+                {
+                    _earlyPauseSent = true;
+                    early = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision);
+                }
             }
-            EndSpeech();
+            else
+            {
+                if (_voicedMs >= MinSpeechMs)
+                    utterance = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision);
+                EndSpeech();
+            }
         }
+
+        if (early is not null)
+        {
+            SpeechPaused?.Invoke(early);
+            return;
+        }
+        if (utterance is null && _inSpeech) return;
 
         // Loopback stops sending packets during true silence, so the level meter needs a nudge.
         LevelChanged?.Invoke(0f);
@@ -432,5 +488,37 @@ public sealed class AudioCaptureService : IDisposable
         if (_disposed) return;
         Stop();
         _disposed = true;
+    }
+
+    /// <summary>Windows audio endpoint notifications (device plugged, unplugged, default changed).</summary>
+    private sealed class DeviceNotifier(AudioCaptureService owner) : IMMNotificationClient
+    {
+        public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
+        {
+            if (flow == DataFlow.Render && role == Role.Multimedia && owner._usingDefaultDevice
+                && !string.Equals(defaultDeviceId, owner._deviceId, StringComparison.Ordinal))
+            {
+                owner.DeviceChanged?.Invoke();
+            }
+        }
+
+        public void OnDeviceStateChanged(string deviceId, DeviceState newState)
+        {
+            if (newState != DeviceState.Active && string.Equals(deviceId, owner._deviceId, StringComparison.Ordinal))
+                owner.DeviceChanged?.Invoke();
+        }
+
+        public void OnDeviceRemoved(string deviceId)
+        {
+            if (string.Equals(deviceId, owner._deviceId, StringComparison.Ordinal)) owner.DeviceChanged?.Invoke();
+        }
+
+        public void OnDeviceAdded(string pwstrDeviceId)
+        {
+        }
+
+        public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key)
+        {
+        }
     }
 }

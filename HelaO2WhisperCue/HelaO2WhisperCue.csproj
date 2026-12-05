@@ -30,11 +30,29 @@
     <!-- Offline LLM inference -->
     <PackageReference Include="LLamaSharp" Version="0.26.0" />
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.26.0" />
-    <!-- Optional GPU acceleration: uncomment, then set "GPU layers" in Setup to 99.
-    <PackageReference Include="LLamaSharp.Backend.Vulkan" Version="0.26.0" />
-    -->
     <!-- MVVM source generators -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+
+  <!--
+    GPU builds (CPU fallback is always included):
+      dotnet build -c Release -p:Gpu=Vulkan   -> any NVIDIA / AMD / Intel GPU with Vulkan drivers
+      dotnet build -c Release -p:Gpu=Cuda     -> NVIDIA GPU with CUDA 12 drivers (fastest on NVIDIA)
+    GPU builds default "GPU layers" to 99 (whole model on the GPU).
+  -->
+  <PropertyGroup Condition="'$(Gpu)' == 'Vulkan'">
+    <DefineConstants>$(DefineConstants);GPU_BUILD;GPU_VULKAN</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Gpu)' == 'Cuda'">
+    <DefineConstants>$(DefineConstants);GPU_BUILD;GPU_CUDA</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Gpu)' == 'Vulkan'">
+    <PackageReference Include="LLamaSharp.Backend.Vulkan" Version="0.26.0" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Gpu)' == 'Cuda'">
+    <PackageReference Include="LLamaSharp.Backend.Cuda12.Windows" Version="0.26.0" />
+    <PackageReference Include="Whisper.net.Runtime.Cuda.Windows" Version="1.9.1" />
   </ItemGroup>
 
   <!-- Copy downloaded model files (Models\*.bin, Models\*.gguf) next to the exe. -->

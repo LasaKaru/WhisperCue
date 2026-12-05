@@ -1,0 +1,56 @@
+name: Windows build
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'demo/**']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.gpu }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [Cpu, Vulkan, Cuda]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish self-contained win-x64
+        shell: pwsh
+        run: |
+          dotnet publish HelaO2WhisperCue/HelaO2WhisperCue.csproj -c Release -r win-x64 --self-contained true `
+            -p:Gpu=${{ matrix.gpu }} -p:PublishReadyToRun=true -o publish
+          Copy-Item scripts/download-models.ps1 publish/
+          New-Item -ItemType Directory -Force publish/Models | Out-Null
+          @"
+          HelaO2 WhisperCue ($('${{ matrix.gpu }}'))
+
+          1. Right-click download-models.ps1 > Run with PowerShell (downloads the Fast profile into .\Models)
+             or: powershell -ExecutionPolicy Bypass -File .\download-models.ps1 -Profile Fast -Destination .\Models
+          2. Run HelaO2WhisperCue.exe, open Setup, paste your CV + job description, click Save & Warmup.
+          "@ | Set-Content publish/START-HERE.txt
+          Compress-Archive -Path publish/* -DestinationPath HelaO2WhisperCue-win-x64-${{ matrix.gpu }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HelaO2WhisperCue-win-x64-${{ matrix.gpu }}
+          path: HelaO2WhisperCue-win-x64-${{ matrix.gpu }}.zip
+          retention-days: 30
+
+      - name: Attach to release
+        if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "HelaO2WhisperCue-win-x64-${{ matrix.gpu }}.zip" --clobber --repo "${{ github.repository }}"

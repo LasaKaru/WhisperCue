@@ -34,6 +34,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private string _lastHeardText = string.Empty;
     private long _lastLevelUiTick;
     private int _partialPending;
+    private CancellationTokenSource? _partialCts;
+    private readonly object _speculativeLock = new();
+    private (long Id, int Revision, Task<string> Text)? _speculative;
     private bool _disposed;
 
     public MainViewModel(AppSettings settings)
@@ -46,6 +49,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _extraNotes = settings.ExtraNotes;
         _whisperModelPath = settings.WhisperModelPath;
         _llmModelPath = settings.LlmModelPath;
+        _selectedModelProfile = ModelProfile.Match(settings.WhisperModelPath, settings.LlmModelPath);
         _silenceThreshold = settings.SilenceThreshold;
         _pauseTriggerMs = settings.PauseTriggerMs;
         _minSpeechMs = settings.MinSpeechMs;
@@ -68,11 +72,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _audio.SpeechStarted += OnSpeechStarted;
         _audio.UtteranceReady += segment => _ = HandleUtteranceAsync(segment, forced: false);
         _audio.PartialAudioReady += samples => _ = HandlePartialAsync(samples);
-        _audio.CaptureFailed += message => Ui(() =>
-        {
-            IsListening = false;
-            SetStatus(AppStatus.Error, message);
-        });
+        _audio.SpeechPaused += StartSpeculativeTranscription;
+        _audio.CaptureFailed += message => Ui(() => _ = RecoverCaptureAsync(message));
+        _audio.DeviceChanged += () => Ui(() => _ = RecoverCaptureAsync(null));
 
         RefreshDevices();
         var match = AudioDevices.FirstOrDefault(d => d.Id == settings.AudioDeviceId);
@@ -87,6 +89,32 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private string _extraNotes;
     [ObservableProperty] private string _whisperModelPath;
     [ObservableProperty] private string _llmModelPath;
+    [ObservableProperty] private ModelProfile _selectedModelProfile;
+
+    public IReadOnlyList<ModelProfile> ModelProfiles { get; } = ModelProfile.All.Append(ModelProfile.Custom).ToList();
+
+    private bool _syncingProfile;
+
+    partial void OnSelectedModelProfileChanged(ModelProfile value)
+    {
+        if (_syncingProfile || value.Key == ModelProfile.Custom.Key) return;
+        _syncingProfile = true;
+        WhisperModelPath = value.WhisperModelPath;
+        LlmModelPath = value.LlmModelPath;
+        _syncingProfile = false;
+    }
+
+    partial void OnWhisperModelPathChanged(string value) => SyncProfileWithPaths();
+
+    partial void OnLlmModelPathChanged(string value) => SyncProfileWithPaths();
+
+    private void SyncProfileWithPaths()
+    {
+        if (_syncingProfile) return;
+        _syncingProfile = true;
+        SelectedModelProfile = ModelProfile.Match(WhisperModelPath, LlmModelPath);
+        _syncingProfile = false;
+    }
     [ObservableProperty] private double _silenceThreshold;
     [ObservableProperty] private int _pauseTriggerMs;
     [ObservableProperty] private int _minSpeechMs;
@@ -357,7 +385,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         try
         {
             var sw = Stopwatch.StartNew();
-            string text = await _whisper.TranscribeAsync(segment.Samples, _lifetime.Token);
+            string text = await TakeSpeculativeOrTranscribeAsync(segment);
             double sttSeconds = sw.Elapsed.TotalSeconds;
 
             Ui(() =>
@@ -401,15 +429,63 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The speaker has been quiet for a moment: start transcribing now instead of waiting for the full pause.
+    /// If they keep talking the result is simply discarded.
+    /// </summary>
+    private void StartSpeculativeTranscription(SpeechSegment segment)
+    {
+        if (_disposed || !_whisper.IsLoaded) return;
+        lock (_speculativeLock)
+        {
+            _speculative = (segment.UtteranceId, segment.Revision, TranscribeWithPriorityAsync(segment.Samples));
+        }
+    }
+
+    private async Task<string> TakeSpeculativeOrTranscribeAsync(SpeechSegment segment)
+    {
+        Task<string>? early = null;
+        lock (_speculativeLock)
+        {
+            if (_speculative is { } s && s.Id == segment.UtteranceId && s.Revision == segment.Revision) early = s.Text;
+            _speculative = null;
+        }
+
+        if (early is not null)
+        {
+            try
+            {
+                return await early;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
+            {
+                Debug.WriteLine($"Early transcription failed, retrying: {ex.Message}");
+            }
+        }
+        return await TranscribeWithPriorityAsync(segment.Samples);
+    }
+
+    /// <summary>Final transcription gets the CPU: stop any live preview and pause answer streaming meanwhile.</summary>
+    private async Task<string> TranscribeWithPriorityAsync(float[] samples)
+    {
+        try { _partialCts?.Cancel(); } catch (ObjectDisposedException) { }
+        using (_llm.YieldCpu())
+        {
+            return await _whisper.TranscribeAsync(samples, _lifetime.Token);
+        }
+    }
+
     private async Task HandlePartialAsync(float[] samples)
     {
         if (_disposed || !LivePartials || !_whisper.IsLoaded) return;
         // Never queue partials and never compete with the LLM while it is producing an answer.
         if (!_generationTask.IsCompleted) return;
         if (Interlocked.Exchange(ref _partialPending, 1) == 1) return;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _partialCts = cts;
         try
         {
-            string? text = await _whisper.TryTranscribePartialAsync(samples, _lifetime.Token);
+            string? text = await _whisper.TryTranscribePartialAsync(samples, cts.Token);
             if (!string.IsNullOrWhiteSpace(text))
                 Ui(() => { if (IsSpeechActive) PartialTranscript = text; });
         }
@@ -422,6 +498,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         finally
         {
+            Interlocked.CompareExchange(ref _partialCts, null, cts);
+            cts.Dispose();
             Interlocked.Exchange(ref _partialPending, 0);
         }
     }
@@ -534,6 +612,46 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
         }
         _generationCts = null;
+    }
+
+    private int _recovering;
+
+    /// <summary>
+    /// Headphones plugged in or unplugged, Bluetooth switching to hands-free, default device changed: reconnect to
+    /// the right output automatically so listening survives the change mid-call.
+    /// </summary>
+    private async Task RecoverCaptureAsync(string? failure)
+    {
+        if (!IsListening || Interlocked.Exchange(ref _recovering, 1) == 1) return;
+        try
+        {
+            for (int attempt = 1; attempt <= 3 && IsListening; attempt++)
+            {
+                await Task.Delay(attempt == 1 ? 700 : 1500); // let Windows finish switching devices
+                if (!IsListening) return;
+                try
+                {
+                    _audio.Stop();
+                    ApplyAudioSettings();
+                    _audio.Start(SelectedAudioDevice?.Id);
+                    SetStatus(Status is AppStatus.Thinking or AppStatus.Streaming ? Status : AppStatus.Listening,
+                        $"Audio device changed — now listening to: {_audio.DeviceName}");
+                    return;
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or NotSupportedException)
+                {
+                    failure = ex.Message;
+                }
+            }
+
+            _audio.Stop();
+            IsListening = false;
+            SetStatus(AppStatus.Error, $"Lost the audio device: {failure ?? "unknown error"}. Pick a device in Setup and press Start.");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _recovering, 0);
+        }
     }
 
     private void StopListening()

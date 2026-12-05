@@ -27,15 +27,19 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
     private const int FastWindowSamples = AudioCaptureService.TargetSampleRate * 15;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _partialGate = new(1, 1);
     private WhisperFactory? _factory;
     private WhisperProcessor? _processor;
     private WhisperProcessor? _fastProcessor;
+    // Live previews run on their own whisper state so they never make the final transcript wait, and can be
+    // cancelled freely (a cancelled run makes that state's next run slower, which would hurt a shared one).
+    private WhisperProcessor? _partialProcessor;
     private string _loadedPath = string.Empty;
     private int _threads;
     private string _prompt = string.Empty;
     private bool _disposed;
 
-    public bool IsLoaded => _processor is not null && _fastProcessor is not null;
+    public bool IsLoaded => _processor is not null && _fastProcessor is not null && _partialProcessor is not null;
 
     /// <summary>Load (or reload) the model. No-op when the same model/threads/prompt are already active.</summary>
     public async Task LoadAsync(string modelPath, int threads, string vocabularyPrompt, CancellationToken ct)
@@ -45,6 +49,7 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
             throw new FileNotFoundException($"Whisper model not found: {modelPath}. Run scripts\\download-models.ps1 or pick the file in Setup.", modelPath);
 
         await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await _partialGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             bool sameModel = _factory is not null && string.Equals(_loadedPath, modelPath, StringComparison.OrdinalIgnoreCase);
@@ -63,12 +68,14 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
 
                 _processor = CreateBuilder(_factory!, threads, vocabularyPrompt).Build();
                 _fastProcessor = CreateBuilder(_factory!, threads, vocabularyPrompt).WithAudioContextSize(FastAudioContext).Build();
+                _partialProcessor = CreateBuilder(_factory!, threads, vocabularyPrompt).WithAudioContextSize(FastAudioContext).Build();
                 _threads = threads;
                 _prompt = vocabularyPrompt;
             }, ct).ConfigureAwait(false);
         }
         finally
         {
+            _partialGate.Release();
             _gate.Release();
         }
     }
@@ -91,8 +98,10 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
     {
         if (_processor is not null) await _processor.DisposeAsync().ConfigureAwait(false);
         if (_fastProcessor is not null) await _fastProcessor.DisposeAsync().ConfigureAwait(false);
+        if (_partialProcessor is not null) await _partialProcessor.DisposeAsync().ConfigureAwait(false);
         _processor = null;
         _fastProcessor = null;
+        _partialProcessor = null;
     }
 
     /// <summary>Transcribe a finished utterance. Waits for any partial transcription in progress.</summary>
@@ -109,26 +118,34 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         }
     }
 
-    /// <summary>Best-effort live transcript of speech still in progress. Returns null if whisper is busy.</summary>
+    /// <summary>
+    /// Best-effort live transcript of speech still in progress (last 15 s). Returns null if a preview is already
+    /// running. Cancel <paramref name="ct"/> to free the CPU for the final transcript.
+    /// </summary>
     public async Task<string?> TryTranscribePartialAsync(float[] samples, CancellationToken ct)
     {
-        if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false)) return null;
+        if (!await _partialGate.WaitAsync(0, ct).ConfigureAwait(false)) return null;
         try
         {
-            return await RunAsync(samples, ct).ConfigureAwait(false);
+            var processor = _partialProcessor ?? throw new InvalidOperationException("Whisper model is not loaded.");
+            if (samples.Length > FastWindowSamples) samples = samples[^FastWindowSamples..];
+            return await RunAsync(processor, samples, ct).ConfigureAwait(false);
         }
         finally
         {
-            _gate.Release();
+            _partialGate.Release();
         }
     }
 
-    private async Task<string> RunAsync(float[] samples, CancellationToken ct)
+    private Task<string> RunAsync(float[] samples, CancellationToken ct)
     {
         if (_processor is null || _fastProcessor is null) throw new InvalidOperationException("Whisper model is not loaded.");
         // Leave a margin below the 15.3 s the fast window covers so the end of a question is never cut.
-        var processor = samples.Length <= FastWindowSamples ? _fastProcessor : _processor;
+        return RunAsync(samples.Length <= FastWindowSamples ? _fastProcessor : _processor, samples, ct);
+    }
 
+    private static async Task<string> RunAsync(WhisperProcessor processor, float[] samples, CancellationToken ct)
+    {
         // whisper.cpp rejects very short input; pad to just over one second.
         const int minSamples = AudioCaptureService.TargetSampleRate + AudioCaptureService.TargetSampleRate / 10;
         if (samples.Length < minSamples)
@@ -236,6 +253,7 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
         await _gate.WaitAsync().ConfigureAwait(false);
+        await _partialGate.WaitAsync().ConfigureAwait(false);
         try
         {
             await DisposeProcessorsAsync().ConfigureAwait(false);
@@ -244,8 +262,10 @@ public sealed partial class WhisperTranscriptionService : IAsyncDisposable
         }
         finally
         {
+            _partialGate.Release();
             _gate.Release();
             _gate.Dispose();
+            _partialGate.Dispose();
         }
     }
 }

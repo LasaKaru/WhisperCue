@@ -7,7 +7,7 @@ namespace HelaO2WhisperCue.Models;
 /// <summary>User settings persisted to %LocalAppData%\HelaO2WhisperCue\settings.json.</summary>
 public sealed class AppSettings
 {
-    public const string DefaultWhisperModel = @"Models\ggml-small.en.bin";
+    public const string DefaultWhisperModel = @"Models\ggml-base.en.bin";
     public const string DefaultLlmModel = @"Models\qwen2.5-3b-instruct-q4_k_m.gguf";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -26,7 +26,7 @@ public sealed class AppSettings
     /// <summary>WASAPI render endpoint id. Empty = system default output device.</summary>
     public string AudioDeviceId { get; set; } = string.Empty;
     public double SilenceThreshold { get; set; } = 0.015;
-    public int PauseTriggerMs { get; set; } = 1200;
+    public int PauseTriggerMs { get; set; } = 700;
     public int MinSpeechMs { get; set; } = 900;
     public bool LivePartials { get; set; } = true;
 
@@ -36,7 +36,11 @@ public sealed class AppSettings
     public int CpuThreads { get; set; } = Math.Max(2, Environment.ProcessorCount / 2);
     public int MaxTokens { get; set; } = 280;
     public int ContextSize { get; set; } = 4096;
+#if GPU_BUILD
+    public int GpuLayerCount { get; set; } = 99; // GPU build: offload the whole model
+#else
     public int GpuLayerCount { get; set; } = 0;
+#endif
     public double Temperature { get; set; } = 0.2;
     public int HistoryTurns { get; set; } = 1;
 

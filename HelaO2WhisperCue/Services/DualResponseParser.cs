@@ -77,9 +77,13 @@ public sealed partial class DualResponseParser
         s = s.Replace("**", string.Empty).Trim('\r', '\n', ' ');
         // Normalise "* " / "• " / "1. " bullets to "• ".
         s = BulletPrefixRegex().Replace(s, "• ");
-        // Source tags small models like to add: "• [MY CV] ...", "(JD: Mentor engineers)".
+        // Source tags small models like to add: "• [MY CV] ...", "• (Colombo | 2018 - 2021) ...", "(JD: Mentor engineers)".
         s = BulletLabelRegex().Replace(s, "• ");
         s = SourceNoteRegex().Replace(s, string.Empty);
+        // Bullets left empty, or that are only a heading such as "Acme Payments (2021 - present)".
+        s = EmptyBulletRegex().Replace(s, string.Empty);
+        s = HeadingBulletRegex().Replace(s, string.Empty);
+        s = BlankLinesRegex().Replace(s, "\n");
         // A bullet marker with no text yet (the model was stopped at, or is about to write, the next bullet).
         s = DanglingBulletRegex().Replace(s, string.Empty);
         return s.Trim();
@@ -100,11 +104,20 @@ public sealed partial class DualResponseParser
     [GeneratedRegex(@"(?m)^[ \t]*(?:[-*•]|\d+[.)])[ \t]+")]
     private static partial Regex BulletPrefixRegex();
 
-    [GeneratedRegex(@"(?m)^• *\[[^\]\n]{1,24}\] *:? *")]
+    [GeneratedRegex(@"(?m)^• *(?:\[[^\]\n]{1,24}\] *:? *|\([^)\n]{0,60}\) *:? *)+")]
     private static partial Regex BulletLabelRegex();
 
-    [GeneratedRegex(@" *\((?:JD|Job Description|CV|My CV|Source)\b[^)\n]*\)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@" *\((?:JD|Job Description|CV|My CV|Source)\b[^)\n]*(?:\)|$)", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
     private static partial Regex SourceNoteRegex();
+
+    [GeneratedRegex(@"(?m)^[ \t]*•[ \t]*[.:-]?[ \t]*(?:\r?\n|$)")]
+    private static partial Regex EmptyBulletRegex();
+
+    [GeneratedRegex(@"(?m)^• [^\n.]{0,48}\(\s*(?:19|20)\d\d\s*[-–]\s*(?:present|current|now|(?:19|20)\d\d)\s*\)\s*(?:\r?\n|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex HeadingBulletRegex();
+
+    [GeneratedRegex(@"\n{2,}")]
+    private static partial Regex BlankLinesRegex();
 
     [GeneratedRegex(@"(?:\r?\n|^)[ \t]*(?:[-*•]|\d+[.)])?[ \t]*$")]
     private static partial Regex DanglingBulletRegex();

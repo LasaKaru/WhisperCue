@@ -26,22 +26,41 @@ Meet/Teams audio ─► WASAPI loopback ─► 16 kHz mono ─► voice detector
 - 8 GB RAM minimum (16 GB recommended) and a CPU with AVX2 (most CPUs from 2015 on)
 - About 2.5 GB of disk space for the models
 
-## 1. Build
+## 1. Install
+
+### Option A: download the ready-made app (no .NET SDK needed)
+
+1. Open the [Releases page](https://github.com/lasakaru/whispercue/releases) and download the zip that fits your PC:
+   - `HelaO2WhisperCue-win-x64-Cpu.zip` works on every PC
+   - `HelaO2WhisperCue-win-x64-Vulkan.zip` is faster on any NVIDIA, AMD or Intel GPU
+   - `HelaO2WhisperCue-win-x64-Cuda.zip` is fastest on NVIDIA GPUs (needs a current NVIDIA driver)
+2. Unzip it, then right-click `download-models.ps1` and choose **Run with PowerShell**. It downloads the **Fast** profile (~2.2 GB) into `Models`.
+3. Run `HelaO2WhisperCue.exe`.
+
+The models are also in the [`models-v1` release](https://github.com/lasakaru/whispercue/releases/tag/models-v1) if you'd rather download them by hand. Put them in the `Models` folder next to the exe.
+
+### Option B: build from source
 
 ```powershell
-git clone <this repo>
-cd WhisperCue
-.\scripts\download-models.ps1          # ~2.4 GB: Whisper small.en + Qwen2.5-3B
-#   or: .\scripts\download-models.ps1 -Light   (~1.2 GB, for 8 GB RAM / older CPUs)
-dotnet build -c Release
+git clone https://github.com/lasakaru/whispercue.git
+cd whispercue
+.\scripts\download-models.ps1                 # Fast profile; add -Profile Accurate|Fastest|Best|All
+dotnet build -c Release                       # or -p:Gpu=Vulkan / -p:Gpu=Cuda for a GPU build
 .\HelaO2WhisperCue\bin\Release\net8.0-windows\HelaO2WhisperCue.exe
 ```
 
-To get a folder you can copy to another PC:
+### Model profiles
 
-```powershell
-dotnet publish HelaO2WhisperCue -c Release -r win-x64 --self-contained true -o publish
-```
+Pick one in **Setup → Model profile**. All were measured end to end on a 4-vCPU cloud machine with no GPU; a normal 8-core laptop is roughly 2× faster.
+
+| Profile | Models | Download | First word after the question* | Hearing accuracy | Answer quality |
+|---|---|---|---|---|---|
+| **Fast** (default) | Whisper base.en + Qwen2.5 3B | 2.2 GB | **1.0–3.3 s** (typically ~1.3 s) | 97.9% | good, honest about skills you don't have |
+| Accurate | Whisper small.en + Qwen2.5 3B | 2.6 GB | 2.7–4.8 s (typically ~3 s) | 100% | same as Fast |
+| Fastest | Whisper base.en + Qwen2.5 1.5B | 1.2 GB | 0.9–1.9 s | 97.9% | weaker: once claimed a skill not in the CV |
+| Best (GPU) | Whisper small.en + Qwen2.5 7B | 5.2 GB | slow on CPU (~2.5× the 3B); use a GPU build | 100% | most relevant DEEP points, but also embellishes |
+
+\* Time from when the interviewer stops talking until the first word shows, including the 0.7 s used to decide they have finished.
 
 ## 2. Before the call (2 minutes)
 
@@ -68,13 +87,13 @@ Only the *other* side is captured (the loopback of your speakers), so your own v
 | Setting | Default | Notes |
 |---|---|---|
 | Silence threshold | 0.015 | Raise it if background noise keeps the voice detector "talking". Watch the level meter. |
-| Pause trigger | 1200 ms | Lower is faster but may cut in when the speaker pauses mid-sentence. |
+| Pause trigger | 700 ms | How long a silence ends the question. Transcription already starts at 300 ms, and if the speaker carries on, the two parts are merged into one question. |
 | Min speech | 900 ms | Shorter utterances are ignored. |
 | Max tokens | 280 | Upper limit on answer length. |
 | Temperature | 0.20 | Lower gives answers that stick closer to the CV. In testing, 0.4 sometimes invented details. |
 | History turns | 1 | The previous Q&A, included only when the question is a follow-up ("can you go deeper on that?"). |
 | CPU threads | cores ÷ 2 | Shared by Whisper and the LLM. |
-| GPU layers | 0 | See **GPU acceleration**. |
+| GPU layers | 0 (99 in GPU builds) | How much of the model runs on the GPU. |
 | Context size | 4096 | Raise to 8192 for very long CVs or JDs (uses ~300 MB more RAM). |
 | Live partial transcript | on | Shows words while the interviewer is still talking. Turn it off on slow CPUs. |
 | Hide from taskbar & Alt+Tab | off | Makes the overlay a tool window. |
@@ -83,42 +102,47 @@ Settings, including your CV and JD, are saved locally to `%LocalAppData%\HelaO2W
 
 ## Speed and accuracy (measured)
 
-End-to-end test: a 151-second simulated interview, 9 interviewer lines (synthetic voice, light background noise, 48 kHz stereo like Windows loopback). It ran through the app's real audio pipeline, voice detection, Whisper and LLM code on a **4-vCPU cloud machine, CPU only**, with the default models (Whisper small.en + Qwen2.5-3B Q4_K_M):
+The test was a 151-second simulated interview with 9 interviewer lines (synthetic voice, light background noise, 48 kHz stereo like Windows loopback). It ran through the app's real audio, voice detection, Whisper and LLM code, CPU only, on a 4-vCPU cloud machine. The profile table above has the speed results for each model pair. Results for the **Accurate** profile:
 
 | Measure | Result |
 |---|---|
-| Transcription word accuracy | **100%** (every question word-perfect, including *CI/CD*, *Kafka*, *microservices*) |
+| Transcription word accuracy | **100%** (every question word-perfect, including *CI/CD*, *Kafka* and *microservices*) |
 | Small talk ("Okay, great.") | ignored, so the answer on screen was not replaced |
-| Speech → text | 2.3–4.2 s per question |
-| First word on screen, after the interviewer stops talking | **3.6–6.9 s** (includes the 1.2 s pause wait) |
-| Quick answer complete | 7.7–11 s |
-| Generation speed | ~8.5 tokens/s |
-| Numbers or companies not in the CV | none in the final run |
 | "Have you used Kafka?" (not in the CV) | answered honestly: "I haven't used Kafka in production, but…" |
+| Follow-up "Can you go deeper on that?" | answered with the right context (Redis caching at Acme) |
+| Numbers or companies not in the CV | none in the final runs. The 3B model can still add a plausible-sounding detail that isn't in your CV, usually in the third DEEP bullet (for example "ARM templates"), so skim DEEP before quoting it. QUICK answers were reliable. |
 
-A typical 8-core laptop is roughly 2× faster than this test machine, and a GPU (below) much faster again. If it feels slow, use the `-Light` models or enable the GPU.
+How the delay was reduced (first word was 3.6–6.9 s in the first version):
 
-**Accuracy notes.** With the 3B model, the QUICK answers were reliably accurate. The DEEP bullets are always real CV facts, but on some questions they cite a loosely related CV line instead of the best one. A 7B model fixes most of this if your PC can run it (see *GPU acceleration*).
+- **Early transcription.** Whisper starts at 300 ms of silence. If the pause is confirmed at 700 ms, that result is used; if the speaker carries on, it is discarded.
+- **Short Whisper window.** Utterances under 15 s use a 768-frame audio context instead of 30 s, which halves transcription time with no accuracy loss.
+- **Whisper gets the CPU.** While a question is transcribed, a previous answer that is still streaming is paused, and live previews run on their own Whisper instance so they never hold up the final transcript.
+- **Cached CV + JD.** The instructions, CV and JD are processed once at warm-up. Each question only processes the question itself, plus the previous answer for follow-ups.
 
-What the app does to keep latency and accuracy good:
+To go faster still: use the **Fast** profile, then a **GPU build**, which speeds up both Whisper and the LLM several times over.
 
-- **KV-cache prefix reuse.** The instructions, CV and JD are decoded once. For each new question only the question itself is processed.
-- **Short Whisper window.** Utterances under 15 s use a 768-frame audio context instead of 30 s, which halved transcription time with no accuracy loss in testing.
-- **Single-pass dual answer.** One generation produces `[QUICK]` first, then `[DEEP]`. The quick card fills first, and generation stops after the third bullet.
-- **Whisper vocabulary prompt.** Technical terms from your CV and JD (for example *Kubernetes*, *C#*, *.NET*, *PostgreSQL*) are passed to Whisper so it spells them correctly.
-- **Grounding rules.** The model must use only CV facts, keep each fact with the company it belongs to, and say honestly when a skill isn't in the CV.
-- **Follow-ups.** If a new question arrives while an answer is still streaming, what was already shown is kept as context, so "can you go deeper on that?" works.
+Accuracy features:
 
-### GPU acceleration (optional, faster)
+- **Whisper vocabulary prompt.** Technical terms from your CV and JD are passed to Whisper so it spells them correctly.
+- **Grounding rules.** The model must use only CV facts, keep each fact with the right employer, say honestly when a skill isn't in the CV, and stop after three DEEP bullets. Temperature 0.2 keeps it factual.
+- **Today's date** is in the prompt, so "2021 – present" becomes the right number of years.
 
-1. In `HelaO2WhisperCue.csproj`, uncomment the `LLamaSharp.Backend.Vulkan` line. It works on NVIDIA, AMD and Intel GPUs.
-2. Rebuild, then set **GPU layers** to `99` in Setup and click **Save & Warmup**.
+## Which meeting apps work?
 
-You can also use a bigger or better model: any instruct GGUF with a chat template works, for example Qwen2.5-7B-Instruct Q4_K_M or Llama-3.1-8B-Instruct. Point **LLM model** at the file.
+**All of them.** WhisperCue doesn't plug into or inject anything into Zoom, Google Meet, Teams or any other app. It records what your **speakers or headphones are playing** (Windows WASAPI loopback), the same way a screen recorder captures sound. Anything you can hear works: Zoom, Google Meet in any browser, Microsoft Teams (new and classic), Webex, Slack huddles, Discord, Skype, WhatsApp desktop, even a YouTube mock interview.
+
+- **Only the other people are captured.** Your microphone isn't recorded, so your own answers don't trigger new ones.
+- **Pick the right output in Setup.** It must be the device your meeting app plays through. "System default output" follows Windows, and if you plug in headphones or a Bluetooth headset switches modes mid-call, WhisperCue reconnects automatically.
+- **Not supported:** calls on your phone, or a meeting app sending audio to a device you didn't select.
+
+**Hiding from screen share** uses the Windows `WDA_EXCLUDEFROMCAPTURE` flag. Windows applies it to screen capture by Zoom, Teams, Google Meet (Chrome and Edge), OBS, the Snipping Tool and screenshot tools, so viewers see your desktop without the overlay. Always confirm with a test share before an interview. It cannot hide the window from a camera pointed at your screen, or from remote-control or proctoring software that reads the screen another way.
+
+### GPU acceleration (optional, much faster)
+
+Download the Vulkan or CUDA zip from Releases, or build with `dotnet build -c Release -p:Gpu=Vulkan` (any NVIDIA, AMD or Intel GPU) or `-p:Gpu=Cuda` (NVIDIA). GPU builds run both Whisper and the LLM on the GPU, default **GPU layers** to 99, and fall back to the CPU if no GPU is found. With a GPU, the **Best** profile (Qwen2.5 7B) becomes practical.
 
 ## Limits on "invisible" mode
 
-- It uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, which Windows applies to screenshots, recordings and screen sharing in Teams, Meet (Chrome and Edge), Zoom and OBS. Always check it with a test share first.
 - Drop-down lists and file dialogs open as separate windows and **are** visible while open. Set everything up before you share your screen.
 - It can't hide anything from a camera pointed at your screen, or from remote-control or proctoring software that reads the screen in other ways.
 
@@ -132,6 +156,7 @@ HelaO2WhisperCue/
   Native/WindowStealthHelper.cs   SetWindowDisplayAffinity, WS_EX_TOOLWINDOW, RegisterHotKey
   Models/AppSettings.cs           settings.json persistence
   Models/ConversationTurn.cs      Q&A history for follow-up questions
+  Models/ModelProfile.cs          Fast / Accurate / Fastest / Best model pairs
   Services/AudioCaptureService.cs WASAPI loopback, downmix and resample to 16 kHz, voice detection with 250 ms pre-roll
   Services/WhisperTranscriptionService.cs   Whisper.net, cleanup, vocabulary prompt
   Services/LocalLlmService.cs     LLamaSharp, cached CV+JD prefix, streamed sampling
@@ -139,8 +164,14 @@ HelaO2WhisperCue/
   Services/PromptBuilder.cs       system prompt (CV + JD + rules + output format)
   Services/DocumentTextLoader.cs  .txt / .md / .docx import
   ViewModels/MainViewModel.cs     MVVM state, commands, pipeline orchestration
-scripts/download-models.ps1
+scripts/download-models.ps1       downloads a model profile (GitHub release first, Hugging Face fallback), checks SHA-256
+.github/workflows/windows-build.yml   builds the CPU, Vulkan and CUDA zips on Windows and attaches them to releases
+demo/whispercue-demo.mp4          replay of a real end-to-end test run
 ```
+
+## Model licenses
+
+The model files in the `models-v1` release are redistributed unmodified. The Qwen2.5 **3B** model is under the Qwen Research License (**non-commercial use only**). Qwen2.5 1.5B and 7B are Apache-2.0. The Whisper models are MIT. See [MODEL-LICENSES.md](MODEL-LICENSES.md).
 
 ## A note on use
 

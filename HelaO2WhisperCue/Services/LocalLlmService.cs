@@ -28,6 +28,8 @@ public sealed class LocalLlmService : IDisposable
     private static readonly string[] StopStrings = { "<|im_end|>", "<|im_start|>", "<|eot_id|>", "<|end|>", "</s>", "<end_of_turn>", "\n[QUICK]" };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ManualResetEventSlim _resume = new(initialState: true);
+    private int _yieldCount;
     private LLamaWeights? _weights;
     private LLamaContext? _context;
     private LlmLoadOptions? _loaded;
@@ -45,6 +47,11 @@ public sealed class LocalLlmService : IDisposable
             {
                 if (level == LLamaLogLevel.Error) Debug.WriteLine($"[llama] {message}");
             });
+#if GPU_CUDA
+            NativeLibraryConfig.All.WithCuda(true).WithAutoFallback(true);
+#elif GPU_VULKAN
+            NativeLibraryConfig.All.WithVulkan(true).WithAutoFallback(true);
+#endif
         }
         catch (Exception ex)
         {
@@ -53,6 +60,27 @@ public sealed class LocalLlmService : IDisposable
     }
 
     public bool IsLoaded => _context is not null;
+
+    /// <summary>
+    /// Pause token generation (between tokens) until the returned handle is disposed. Used while Whisper
+    /// transcribes a new question, so a previous answer that is still streaming does not slow it down.
+    /// </summary>
+    public IDisposable YieldCpu()
+    {
+        if (Interlocked.Increment(ref _yieldCount) == 1) _resume.Reset();
+        return new YieldHandle(this);
+    }
+
+    private sealed class YieldHandle(LocalLlmService owner) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0 && Interlocked.Decrement(ref owner._yieldCount) == 0)
+                owner._resume.Set();
+        }
+    }
     public bool IsWarm => _cachedSystemPrompt is not null;
     public int CachedPrefixTokens => _prefixTokenCount;
 
@@ -198,6 +226,7 @@ public sealed class LocalLlmService : IDisposable
         for (; generated < tokenLimit; generated++)
         {
             ct.ThrowIfCancellationRequested();
+            _resume.Wait(ct); // paused while Whisper has priority
 
             LLamaToken token = sampler.Sample(context.NativeHandle, logitIndex);
             if (token.IsEndOfGeneration(weights.Vocab)) break;
@@ -339,6 +368,7 @@ public sealed class LocalLlmService : IDisposable
         {
             _gate.Release();
             _gate.Dispose();
+            _resume.Dispose();
         }
     }
 }
