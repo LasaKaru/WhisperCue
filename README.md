@@ -201,6 +201,27 @@ Tested: two simulated meetings playing on two devices at once. *Teams* on a 48 k
 
 **Hiding from screen share** uses the Windows `WDA_EXCLUDEFROMCAPTURE` flag. Windows applies it to screen capture by Zoom, Teams, Google Meet (Chrome and Edge), OBS, the Snipping Tool and screenshot tools, so viewers see your desktop without the overlay. Always confirm with a test share before an interview. It cannot hide the window from a camera pointed at your screen, or from remote-control or proctoring software that reads the screen another way.
 
+### Memory and cache (Setup → Models & Answers → Memory & cache)
+
+Three things are cached, and each lives where it works best:
+
+| What | Where | Default | Why |
+|---|---|---|---|
+| Model weights (~2 GB) | memory-mapped from disk into RAM; optionally **locked in RAM** | mapped, not locked | Fast start and shared with the OS file cache. Locking stops Windows from paging the model out mid-call (needs enough free RAM). |
+| The warmed CV + job (KV cache) | **RAM** on CPU builds, **graphics-card memory** on GPU builds | **Q8_0** precision | Read for every answer, so it must be in fast memory. |
+| The same warmed cache, between runs | a file in `%LocalAppData%\HelaO2WhisperCue\cache` | **on** | Next start restores it in ~0.1 s instead of re-processing the CV. |
+
+Measured with a real 2,600-token CV and Qwen2.5 3B (4-vCPU CPU, 4096-token context):
+
+| Cache precision | Cache memory | Saved file | Warm-up | First word | Speed | Answers |
+|---|---|---|---|---|---|---|
+| F16 | 144 MB | 91 MB | 53 s | 4.1 s | 7.5 tok/s | reference |
+| **Q8_0 (default)** | **77 MB** | **48 MB** | 56 s | **4.1 s** | **8.8 tok/s** | practically identical to F16 |
+| Q4_0 | 41 MB | 25 MB | 79 s | 6.3 s | 8.5 tok/s | less reliable (dropped an honest "Not directly") |
+| **Restart with saved cache** | | | **0.1 s** | | | same answers |
+
+Each CV + job version gets its own cache file, named by a hash of the model, the settings and the text. Editing the CV simply builds a new one, and the last 4 are kept. The saved cache is derived from your CV: it stays in your Windows profile, and **Clear saved cache** deletes it.
+
 ### GPU acceleration (optional, much faster)
 
 Download the Vulkan or CUDA zip from Releases, or build with `dotnet build -c Release -p:Gpu=Vulkan` (any NVIDIA, AMD or Intel GPU) or `-p:Gpu=Cuda` (NVIDIA). GPU builds run both Whisper and the LLM on the GPU, default **GPU layers** to 99, and fall back to the CPU if no GPU is found. With a GPU, the **Best** profile (Qwen2.5 7B) becomes practical.

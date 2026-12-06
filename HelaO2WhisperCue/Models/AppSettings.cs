@@ -88,6 +88,14 @@ public sealed class AppSettings
     public double Temperature { get; set; } = 0.2;
     public int HistoryTurns { get; set; } = 1;
 
+    // ----- Memory & cache -----
+    /// <summary>Precision of the KV cache (the warmed CV + job): F16, Q8_0 (half the memory) or Q4_0 (a quarter).</summary>
+    public string KvCacheType { get; set; } = "Q8_0";
+    /// <summary>Save the warmed cache to disk so the next start skips warm-up.</summary>
+    public bool KeepWarmCacheOnDisk { get; set; } = true;
+    /// <summary>Lock the model weights in RAM so Windows can't page them out during a call.</summary>
+    public bool LockModelInRam { get; set; } = false;
+
     // ----- Behaviour -----
     public bool AutoAnswer { get; set; } = true;
     public bool SmartFilter { get; set; } = true;
@@ -108,6 +116,9 @@ public sealed class AppSettings
 
     [JsonIgnore]
     public static string SettingsPath => Path.Combine(SettingsDirectory, "settings.json");
+
+    [JsonIgnore]
+    public static string WarmCacheDirectory => Path.Combine(SettingsDirectory, "cache");
 
     [JsonIgnore]
     public static string EncryptedSettingsPath => Path.Combine(SettingsDirectory, "settings.dat");
@@ -187,6 +198,7 @@ public sealed class AppSettings
         }
         ActiveProfileIndex = Math.Clamp(ActiveProfileIndex, 0, Profiles.Count - 1);
         if (AnswerLength is not ("Short" or "Normal" or "Detailed")) AnswerLength = "Normal";
+        if (KvCacheType is not ("F16" or "Q8_0" or "Q4_0")) KvCacheType = "Q8_0";
         if (AnswerTone is not ("Professional" or "Friendly" or "Simple")) AnswerTone = "Professional";
         QuickFontSize = Math.Clamp(double.IsFinite(QuickFontSize) ? QuickFontSize : 16, 11, 32);
         TeleprompterSpeed = Math.Clamp(double.IsFinite(TeleprompterSpeed) ? TeleprompterSpeed : 1, 0.25, 4);

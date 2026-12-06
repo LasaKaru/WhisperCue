@@ -62,6 +62,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _teleprompter = settings.Teleprompter;
         _teleprompterSpeed = settings.TeleprompterSpeed;
         _encryptSettings = settings.EncryptSettings;
+        _kvCacheType = settings.KvCacheType;
+        _keepWarmCacheOnDisk = settings.KeepWarmCacheOnDisk;
+        _lockModelInRam = settings.LockModelInRam;
         _useFactCards = settings.UseFactCards;
         _whisperModelPath = settings.WhisperModelPath;
         _llmModelPath = settings.LlmModelPath;
@@ -369,7 +372,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             var gaps = SkillGapFinder.Find(CvText, JobDescriptionText);
             string gapText = gaps.Count > 0 ? $" Not in your CV (answers stay honest about these): {string.Join(", ", gaps)}." : string.Empty;
             SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle,
-                $"Saved. CV + JD cached ({_llm.CachedPrefixTokens} tokens) in {sw.Elapsed.TotalSeconds:0.0}s.{gapText}");
+                $"Saved. CV + JD cached ({_llm.CachedPrefixTokens} tokens) in {sw.Elapsed.TotalSeconds:0.0}s{WarmupSourceText}.{gapText}");
         }
         catch (OperationCanceledException)
         {
@@ -478,10 +481,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             await _whisper.LoadAsync(whisperPath, threads, vocabulary, ct);
 
             SetStatus(AppStatus.LoadingModels, "Loading language model (first time can take ~10-30 s)…");
-            await _llm.LoadAsync(new LlmLoadOptions(llmPath, ContextSize, threads, GpuLayerCount), ct);
+            _llm.DiskCacheDirectory = KeepWarmCacheOnDisk ? AppSettings.WarmCacheDirectory : null;
+            await _llm.LoadAsync(new LlmLoadOptions(llmPath, ContextSize, threads, GpuLayerCount, KvCacheType, LockModelInRam), ct);
 
             SetStatus(AppStatus.LoadingModels, "Caching CV + job description in the model (KV cache warm-up)…");
             await _llm.WarmupAsync(BuildSystemPrompt(), ct);
+            UpdateMemoryInfo();
         }
         finally
         {
@@ -973,6 +978,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _settings.Teleprompter = Teleprompter;
         _settings.TeleprompterSpeed = TeleprompterSpeed;
         _settings.EncryptSettings = EncryptSettings;
+        _settings.KvCacheType = KvCacheType;
+        _settings.KeepWarmCacheOnDisk = KeepWarmCacheOnDisk;
+        _settings.LockModelInRam = LockModelInRam;
         _settings.UseFactCards = UseFactCards;
         _settings.AudioDeviceId = SelectedAudioDevice?.Id ?? string.Empty;
         _settings.WhisperModelPath = WhisperModelPath;

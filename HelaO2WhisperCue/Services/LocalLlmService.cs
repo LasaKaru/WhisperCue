@@ -9,7 +9,14 @@ using LLama.Sampling;
 
 namespace HelaO2WhisperCue.Services;
 
-public sealed record LlmLoadOptions(string ModelPath, int ContextSize, int Threads, int GpuLayerCount);
+/// <summary>
+/// How the model and its KV cache use memory.
+/// <paramref name="KvCacheType"/>: "F16" (full precision), "Q8_0" (half the memory, near-identical answers) or
+/// "Q4_0" (a quarter, small quality loss). Quantized caches need flash attention, which is then switched on.
+/// <paramref name="LockInRam"/>: keep the model weights in RAM so Windows never pages them out mid-interview.
+/// </summary>
+public sealed record LlmLoadOptions(string ModelPath, int ContextSize, int Threads, int GpuLayerCount,
+    string KvCacheType = "F16", bool LockInRam = false);
 
 public sealed record GenerationStats(int PromptTokens, int GeneratedTokens, TimeSpan TimeToFirstToken, TimeSpan Total);
 
@@ -28,6 +35,7 @@ public sealed class LocalLlmService : IDisposable
     private static readonly string[] StopStrings = { "<|im_end|>", "<|im_start|>", "<|eot_id|>", "<|end|>", "</s>", "<end_of_turn>", "\n[QUICK]" };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private const int MaxDiskCacheFiles = 4;
     private readonly ManualResetEventSlim _resume = new(initialState: true);
     private int _yieldCount;
     private LLamaWeights? _weights;
@@ -60,6 +68,18 @@ public sealed class LocalLlmService : IDisposable
     }
 
     public bool IsLoaded => _context is not null;
+
+    /// <summary>
+    /// Folder for the warmed CV + job cache (KV state) between runs, or null to keep it in memory only.
+    /// Restoring it takes about a second instead of re-processing the whole CV.
+    /// </summary>
+    public string? DiskCacheDirectory { get; set; }
+
+    /// <summary>How the last warm-up was satisfied: "memory", "disk" or "computed".</summary>
+    public string LastWarmupSource { get; private set; } = string.Empty;
+
+    /// <summary>Size of the KV cache for the whole context window, in MB (what the cache needs in RAM / VRAM).</summary>
+    public double KvCacheMegabytes { get; private set; }
 
     /// <summary>
     /// Pause token generation (between tokens) until the returned handle is disposed. Used while Whisper
@@ -97,6 +117,13 @@ public sealed class LocalLlmService : IDisposable
 
             UnloadCore();
 
+            GGMLType kvType = options.KvCacheType switch
+            {
+                "Q8_0" => GGMLType.GGML_TYPE_Q8_0,
+                "Q4_0" => GGMLType.GGML_TYPE_Q4_0,
+                _ => GGMLType.GGML_TYPE_F16,
+            };
+            bool quantizedKv = kvType != GGMLType.GGML_TYPE_F16;
             var parameters = new ModelParams(options.ModelPath)
             {
                 ContextSize = (uint)options.ContextSize,
@@ -105,12 +132,19 @@ public sealed class LocalLlmService : IDisposable
                 BatchThreads = options.Threads,
                 BatchSize = DecodeChunk,
                 UBatchSize = DecodeChunk,
+                // Weights are memory-mapped: shared with the OS file cache, so reloads are fast.
                 UseMemorymap = true,
+                UseMemoryLock = options.LockInRam,
+                TypeK = kvType,
+                TypeV = kvType,
+                // A quantized V cache only works with flash attention.
+                FlashAttention = quantizedKv ? true : null,
             };
 
             _weights = await LLamaWeights.LoadFromFileAsync(parameters, ct).ConfigureAwait(false);
             _context = await Task.Run(() => _weights.CreateContext(parameters), ct).ConfigureAwait(false);
             _loaded = options;
+            KvCacheMegabytes = EstimateKvMegabytes(_weights, options.ContextSize, kvType);
         }
         catch
         {
@@ -132,7 +166,8 @@ public sealed class LocalLlmService : IDisposable
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await Task.Run(() => EnsurePrefix(systemPrompt, ct), ct).ConfigureAwait(false);
+            if (_cachedSystemPrompt == systemPrompt) LastWarmupSource = "memory";
+            else await Task.Run(() => EnsurePrefix(systemPrompt, ct), ct).ConfigureAwait(false);
             return _prefixTokenCount;
         }
         finally
@@ -282,6 +317,7 @@ public sealed class LocalLlmService : IDisposable
         _cachedSystemPrompt = null;
         _prefixTokenCount = 0;
         context.NativeHandle.MemoryClear(true);
+        LastWarmupSource = "computed";
 
         string prefixText = ApplyTemplate(_weights!, systemPrompt, userMessage: null);
         bool templateHasBos = prefixText.StartsWith("<|begin_of_text|>", StringComparison.Ordinal)
@@ -297,10 +333,116 @@ public sealed class LocalLlmService : IDisposable
                 "Shorten them or raise 'Context size' in Setup (8192 needs ~300 MB more RAM).");
         }
 
-        DecodeTokens(context, new LLamaBatch(), tokens, 0, ct);
+        string? cacheFile = DiskCacheFile(prefixText);
+        if (!TryRestorePrefix(context, cacheFile, tokens.Length))
+        {
+            DecodeTokens(context, new LLamaBatch(), tokens, 0, ct);
+            SavePrefix(context, cacheFile);
+        }
         _cachedPrefixText = prefixText;
         _prefixTokenCount = tokens.Length;
         _cachedSystemPrompt = systemPrompt;
+    }
+
+    // ------------------------------------------------------------------ disk cache of the warmed prefix
+
+    /// <summary>
+    /// One file per (model file, context settings, prompt text). The name is a hash, so any change to the CV, the
+    /// job description, the settings or the model simply misses the cache instead of loading a wrong one.
+    /// </summary>
+    private string? DiskCacheFile(string prefixText)
+    {
+        if (string.IsNullOrEmpty(DiskCacheDirectory) || _loaded is null) return null;
+        var model = new FileInfo(_loaded.ModelPath);
+        string key = string.Join('|', model.FullName, model.Length, model.LastWriteTimeUtc.Ticks, _loaded.ContextSize,
+            _loaded.KvCacheType, _loaded.GpuLayerCount, prefixText);
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..32];
+        return Path.Combine(DiskCacheDirectory, $"warm-{hash}.kv");
+    }
+
+    private bool TryRestorePrefix(LLamaContext context, string? file, int expectedTokens)
+    {
+        if (file is null || !File.Exists(file)) return false;
+        try
+        {
+            context.LoadState(file, LLamaSeqId.Zero);
+            // Sanity check: the restored sequence must cover exactly the prefix.
+            int last = (int)context.NativeHandle.MemorySequenceMaxPosition(LLamaSeqId.Zero);
+            if (last == expectedTokens - 1)
+            {
+                LastWarmupSource = "disk";
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow); // most recently used
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Warm cache restore failed, recomputing: {ex.Message}");
+        }
+        context.NativeHandle.MemoryClear(true);
+        TryDelete(file);
+        return false;
+    }
+
+    private void SavePrefix(LLamaContext context, string? file)
+    {
+        if (file is null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            string tmp = file + ".tmp";
+            context.SaveState(tmp, LLamaSeqId.Zero);
+            File.Move(tmp, file, overwrite: true);
+            // Keep only the most recent few (each is tens of MB).
+            foreach (var old in new DirectoryInfo(Path.GetDirectoryName(file)!).GetFiles("warm-*.kv")
+                         .OrderByDescending(f => f.LastWriteTimeUtc).Skip(MaxDiskCacheFiles))
+                TryDelete(old.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Debug.WriteLine($"Couldn't save warm cache: {ex.Message}");
+        }
+    }
+
+    /// <summary>Delete every saved warm cache (e.g. after removing a CV).</summary>
+    public static int ClearDiskCache(string directory)
+    {
+        if (!Directory.Exists(directory)) return 0;
+        int n = 0;
+        foreach (var f in Directory.GetFiles(directory, "warm-*.kv*"))
+            if (TryDelete(f)) n++;
+        return n;
+    }
+
+    private static bool TryDelete(string path)
+    {
+        try { File.Delete(path); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>K + V for every layer and context position, from the model's own dimensions.</summary>
+    private static double EstimateKvMegabytes(LLamaWeights weights, int contextSize, GGMLType type)
+    {
+        static long Meta(LLamaWeights w, string suffix)
+        {
+            foreach (var kv in w.Metadata)
+                if (kv.Key.EndsWith(suffix, StringComparison.Ordinal) && long.TryParse(kv.Value, out long v)) return v;
+            return 0;
+        }
+        long layers = Meta(weights, ".block_count");
+        long embd = Meta(weights, ".embedding_length");
+        long heads = Meta(weights, ".attention.head_count");
+        long kvHeads = Meta(weights, ".attention.head_count_kv");
+        if (layers == 0 || embd == 0 || heads == 0) return 0;
+        if (kvHeads == 0) kvHeads = heads;
+        double kvDim = (double)embd / heads * kvHeads;
+        double bytesPerValue = type switch
+        {
+            GGMLType.GGML_TYPE_Q8_0 => 34.0 / 32,
+            GGMLType.GGML_TYPE_Q4_0 => 18.0 / 32,
+            _ => 2.0,
+        };
+        return 2 * layers * kvDim * contextSize * bytesPerValue / (1024 * 1024);
     }
 
     /// <summary>Decode tokens in chunks starting at <paramref name="startPos"/>. Returns the batch index holding the last logits.</summary>
