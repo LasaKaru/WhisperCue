@@ -1,10 +1,14 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HelaO2WhisperCue.Services;
 
 namespace HelaO2WhisperCue.Models;
 
-/// <summary>User settings persisted to %LocalAppData%\HelaO2WhisperCue\settings.json.</summary>
+/// <summary>
+/// User settings, saved to %LocalAppData%\HelaO2WhisperCue. On Windows the file is encrypted for the current
+/// Windows user (DPAPI, settings.dat) because it contains the CV; settings.json is the plain fallback.
+/// </summary>
 public sealed class AppSettings
 {
     public const string DefaultWhisperModel = @"Models\ggml-base.en.bin";
@@ -16,11 +20,39 @@ public sealed class AppSettings
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    // ----- Content -----
+    // ----- Content: one profile per job application -----
+    public List<JobProfile> Profiles { get; set; } = new();
+    public int ActiveProfileIndex { get; set; }
+
+    // Older versions stored a single CV/JD here; migrated into Profiles on load.
     public string CvText { get; set; } = string.Empty;
     public string JobDescriptionText { get; set; } = string.Empty;
-    /// <summary>Optional extra guidance: my name, preferred tone, salary expectations, notice period...</summary>
     public string ExtraNotes { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public JobProfile ActiveProfile => Profiles[Math.Clamp(ActiveProfileIndex, 0, Profiles.Count - 1)];
+
+    // ----- Answers -----
+    /// <summary>Short / Normal / Detailed.</summary>
+    public string AnswerLength { get; set; } = "Normal";
+    /// <summary>Professional / Friendly / Simple (for non-technical interviewers).</summary>
+    public string AnswerTone { get; set; } = "Professional";
+    /// <summary>
+    /// Repeat the most relevant CV card next to each question. Measured with a real CV: without it the 3B model
+    /// invented employers and tools ("at HDFC Bank", "NUnit at three companies"); with it answers stayed grounded.
+    /// Costs ~1-2 s more before the first word on a 4-core CPU, much less on a GPU.
+    /// </summary>
+    public bool UseFactCards { get; set; } = true;
+
+    // ----- Appearance -----
+    public double QuickFontSize { get; set; } = 16;
+    public bool CompactMode { get; set; } = false;
+    public bool Teleprompter { get; set; } = false;
+    public double TeleprompterSpeed { get; set; } = 1.0;
+    public bool ShowSplash { get; set; } = true;
+
+    // ----- Privacy -----
+    public bool EncryptSettings { get; set; } = true;
 
     // ----- Audio -----
     /// <summary>WASAPI render endpoint id. "*all*" = every output device (default), empty = system default only.</summary>
@@ -75,25 +107,30 @@ public sealed class AppSettings
     [JsonIgnore]
     public static string SettingsPath => Path.Combine(SettingsDirectory, "settings.json");
 
+    [JsonIgnore]
+    public static string EncryptedSettingsPath => Path.Combine(SettingsDirectory, "settings.dat");
+
     public static AppSettings Load()
     {
-        try
+        foreach (string path in new[] { EncryptedSettingsPath, SettingsPath })
         {
-            if (File.Exists(SettingsPath))
+            try
             {
-                string json = File.ReadAllText(SettingsPath);
+                if (!File.Exists(path)) continue;
+                string json = path == EncryptedSettingsPath
+                    ? SecureStore.Unprotect(File.ReadAllBytes(path))
+                    : File.ReadAllText(path);
                 var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
-                if (loaded is not null)
-                {
-                    loaded.Normalize();
-                    return loaded;
-                }
+                if (loaded is null) continue;
+                loaded.Normalize();
+                return loaded;
             }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            // Corrupt or unreadable settings: keep a backup and start fresh.
-            try { File.Copy(SettingsPath, SettingsPath + ".bak", overwrite: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException
+                                           or System.Security.Cryptography.CryptographicException or PlatformNotSupportedException)
+            {
+                // Corrupt or unreadable: keep a backup and try the next source.
+                try { File.Copy(path, path + ".bak", overwrite: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
 
         var fresh = new AppSettings();
@@ -105,9 +142,23 @@ public sealed class AppSettings
     {
         Normalize();
         Directory.CreateDirectory(SettingsDirectory);
-        string tmp = SettingsPath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
-        File.Move(tmp, SettingsPath, overwrite: true);
+        string json = JsonSerializer.Serialize(this, JsonOptions);
+
+        if (EncryptSettings && SecureStore.IsAvailable)
+        {
+            string tmp = EncryptedSettingsPath + ".tmp";
+            File.WriteAllBytes(tmp, SecureStore.Protect(json));
+            File.Move(tmp, EncryptedSettingsPath, overwrite: true);
+            // Don't leave the CV in plain text next to the encrypted copy.
+            if (File.Exists(SettingsPath)) File.Delete(SettingsPath);
+        }
+        else
+        {
+            string tmp = SettingsPath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, SettingsPath, overwrite: true);
+            if (File.Exists(EncryptedSettingsPath)) File.Delete(EncryptedSettingsPath);
+        }
     }
 
     /// <summary>Clamp every value into a sane range.</summary>
@@ -116,6 +167,27 @@ public sealed class AppSettings
         CvText ??= string.Empty;
         JobDescriptionText ??= string.Empty;
         ExtraNotes ??= string.Empty;
+        Profiles ??= new List<JobProfile>();
+        if (Profiles.Count == 0)
+        {
+            // First run, or migrating from the single-CV version.
+            Profiles.Add(new JobProfile { Name = "My interview", CvText = CvText, JobDescriptionText = JobDescriptionText, ExtraNotes = ExtraNotes });
+        }
+        CvText = JobDescriptionText = ExtraNotes = string.Empty;
+        foreach (var p in Profiles)
+        {
+            p.Name = string.IsNullOrWhiteSpace(p.Name) ? "My interview" : p.Name.Trim();
+            p.CvText ??= string.Empty;
+            p.JobDescriptionText ??= string.Empty;
+            p.ExtraNotes ??= string.Empty;
+            p.Stories ??= new List<Story>();
+            p.PreparedAnswers ??= new List<PreparedAnswer>();
+        }
+        ActiveProfileIndex = Math.Clamp(ActiveProfileIndex, 0, Profiles.Count - 1);
+        if (AnswerLength is not ("Short" or "Normal" or "Detailed")) AnswerLength = "Normal";
+        if (AnswerTone is not ("Professional" or "Friendly" or "Simple")) AnswerTone = "Professional";
+        QuickFontSize = Math.Clamp(double.IsFinite(QuickFontSize) ? QuickFontSize : 16, 11, 32);
+        TeleprompterSpeed = Math.Clamp(double.IsFinite(TeleprompterSpeed) ? TeleprompterSpeed : 1, 0.25, 4);
         AudioDeviceId ??= string.Empty;
         MicDeviceId ??= string.Empty;
         MicThreshold = Math.Clamp(double.IsFinite(MicThreshold) ? MicThreshold : 0.02, 0.002, 0.2);

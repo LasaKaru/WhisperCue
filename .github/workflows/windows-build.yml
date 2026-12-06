@@ -13,7 +13,7 @@ on:
       version:
         description: 'App release tag'
         type: string
-        default: 'v1.0.0'
+        default: 'v1.1.0'
 
 permissions:
   contents: write
@@ -50,10 +50,41 @@ jobs:
           "@ | Set-Content publish/START-HERE.txt
           Compress-Archive -Path publish/* -DestinationPath HelaO2WhisperCue-win-x64-${{ matrix.gpu }}.zip
 
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /Q "/DAppVersion=1.1.0" "/DFlavor=${{ matrix.gpu }}" "/DSourceDir=..\publish" installer\WhisperCue.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem dist
+
+      - name: Render real screenshots of the app
+        if: matrix.gpu == 'Cpu'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath publish\HelaO2WhisperCue.exe -ArgumentList '--screenshot', "$PWD\screenshots" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "screenshot run timed out" }
+          Get-ChildItem screenshots
+          if (Test-Path screenshots\screenshot-error.txt) { Get-Content screenshots\screenshot-error.txt; throw "screenshot run failed" }
+
       - uses: actions/upload-artifact@v5
         with:
           name: HelaO2WhisperCue-win-x64-${{ matrix.gpu }}
           path: HelaO2WhisperCue-win-x64-${{ matrix.gpu }}.zip
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: WhisperCue-Setup-${{ matrix.gpu }}
+          path: dist/*.exe
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v5
+        if: matrix.gpu == 'Cpu'
+        with:
+          name: screenshots
+          path: screenshots/*.png
           retention-days: 30
 
   models:
@@ -123,4 +154,4 @@ jobs:
           gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
             gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" --latest \
               --title "HelaO2 WhisperCue $TAG" --notes-file .github/release-notes/app.md
-          gh release upload "$TAG" dist/*.zip --clobber --repo "$REPO"
+          gh release upload "$TAG" dist/*.zip dist/*.exe --clobber --repo "$REPO"

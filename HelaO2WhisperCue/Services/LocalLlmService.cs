@@ -147,19 +147,19 @@ public sealed class LocalLlmService : IDisposable
     /// </summary>
     public async Task<GenerationStats> GenerateAsync(
         string systemPrompt,
-        string question,
-        IReadOnlyList<ConversationTurn> history,
+        string userMessage,
         int maxTokens,
         float temperature,
         Action<string> onText,
         CancellationToken ct,
-        string cvText = "")
+        int maxBullets = 3,
+        string prefill = PromptBuilder.QuickTag + "\n")
     {
         ArgumentNullException.ThrowIfNull(onText);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => GenerateCore(systemPrompt, question, history, maxTokens, temperature, onText, cvText, ct), ct)
+            return await Task.Run(() => GenerateCore(systemPrompt, userMessage, prefill, maxBullets, maxTokens, temperature, onText, ct), ct)
                 .ConfigureAwait(false);
         }
         finally
@@ -168,14 +168,26 @@ public sealed class LocalLlmService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Free-form generation that still benefits from the cached CV + JD prefix (prep questions, practice scoring,
+    /// thank-you emails): no [QUICK]/[DEEP] format and no bullet limit.
+    /// </summary>
+    public async Task<string> CompleteAsync(string systemPrompt, string instruction, int maxTokens, float temperature, CancellationToken ct, Action<string>? onText = null)
+    {
+        var sb = new StringBuilder();
+        await GenerateAsync(systemPrompt, instruction + "\n\n(Ignore the [QUICK]/[DEEP] output format for this request.)", maxTokens, temperature,
+            piece => { sb.Append(piece); onText?.Invoke(piece); }, ct, maxBullets: 0, prefill: string.Empty).ConfigureAwait(false);
+        return sb.ToString().Trim();
+    }
+
     private GenerationStats GenerateCore(
         string systemPrompt,
-        string question,
-        IReadOnlyList<ConversationTurn> history,
+        string userMessage,
+        string prefill,
+        int maxBullets,
         int maxTokens,
         float temperature,
         Action<string> onText,
-        string cvText,
         CancellationToken ct)
     {
         var context = _context ?? throw new InvalidOperationException("The LLM is not loaded. Click 'Save & Warmup Cache' or 'Start Listening'.");
@@ -184,21 +196,12 @@ public sealed class LocalLlmService : IDisposable
 
         EnsurePrefix(systemPrompt, ct);
 
-        // Build the suffix (history + question + assistant header) and fit it into the context window.
         int contextSize = (int)context.ContextSize;
-        string suffixText = string.Empty;
-        LLamaToken[] suffixTokens = Array.Empty<LLamaToken>();
-        for (int turns = history.Count; turns >= 0; turns--)
-        {
-            var recent = history.Skip(history.Count - turns).ToList();
-            string full = ApplyTemplate(weights, systemPrompt, recent, question, cvText);
-            if (!full.StartsWith(_cachedPrefixText, StringComparison.Ordinal))
-                throw new InvalidOperationException("The model's chat template does not support prefix caching.");
-
-            suffixText = full[_cachedPrefixText.Length..] + PromptBuilder.QuickTag + "\n";
-            suffixTokens = context.Tokenize(suffixText, addBos: false, special: true);
-            if (_prefixTokenCount + suffixTokens.Length + 32 < contextSize - SafetyMargin) break;
-        }
+        string full = ApplyTemplate(weights, systemPrompt, userMessage);
+        if (!full.StartsWith(_cachedPrefixText, StringComparison.Ordinal))
+            throw new InvalidOperationException("The model's chat template does not support prefix caching.");
+        string suffixText = full[_cachedPrefixText.Length..] + prefill;
+        LLamaToken[] suffixTokens = context.Tokenize(suffixText, addBos: false, special: true);
 
         int budget = contextSize - SafetyMargin - _prefixTokenCount - suffixTokens.Length;
         if (budget < 32)
@@ -250,10 +253,10 @@ public sealed class LocalLlmService : IDisposable
                     break;
                 }
 
-                // Three DEEP bullets is the requested format: stop as soon as the third one is finished
-                // (or a fourth starts) instead of letting a small model ramble on.
-                int bullets = DualResponseParser.CountDeepBullets(current);
-                if (bullets > 3 || (bullets == 3 && current.EndsWith('\n')))
+                // Stop as soon as the requested number of DEEP bullets is finished (or one more starts)
+                // instead of letting a small model ramble on.
+                int bullets = maxBullets > 0 ? DualResponseParser.CountDeepBullets(current) : 0;
+                if (maxBullets > 0 && (bullets > maxBullets || (bullets == maxBullets && current.EndsWith('\n'))))
                 {
                     generated++;
                     break;
@@ -280,7 +283,7 @@ public sealed class LocalLlmService : IDisposable
         _prefixTokenCount = 0;
         context.NativeHandle.MemoryClear(true);
 
-        string prefixText = ApplyTemplate(_weights!, systemPrompt, Array.Empty<ConversationTurn>(), question: null);
+        string prefixText = ApplyTemplate(_weights!, systemPrompt, userMessage: null);
         bool templateHasBos = prefixText.StartsWith("<|begin_of_text|>", StringComparison.Ordinal)
                               || prefixText.StartsWith("<s>", StringComparison.Ordinal)
                               || prefixText.StartsWith("<bos>", StringComparison.Ordinal);
@@ -326,11 +329,11 @@ public sealed class LocalLlmService : IDisposable
             throw new InvalidOperationException($"llama_decode failed: {result}. Try a smaller 'Max tokens' or a larger 'Context size'.");
     }
 
-    private static string ApplyTemplate(LLamaWeights weights, string systemPrompt, IReadOnlyList<ConversationTurn> history, string? question, string cvText = "")
+    private static string ApplyTemplate(LLamaWeights weights, string systemPrompt, string? userMessage)
     {
-        var template = new LLamaTemplate(weights) { AddAssistant = question is not null };
+        var template = new LLamaTemplate(weights) { AddAssistant = userMessage is not null };
         template.Add("system", systemPrompt);
-        if (question is not null) template.Add("user", PromptBuilder.BuildUserMessage(question, history, cvText));
+        if (userMessage is not null) template.Add("user", userMessage);
         return Encoding.UTF8.GetString(template.Apply());
     }
 

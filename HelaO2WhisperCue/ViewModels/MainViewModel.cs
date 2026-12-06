@@ -46,9 +46,23 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _dispatcher = Dispatcher.CurrentDispatcher;
         _settings = settings;
 
-        _cvText = settings.CvText;
-        _jobDescriptionText = settings.JobDescriptionText;
-        _extraNotes = settings.ExtraNotes;
+        foreach (var profile in settings.Profiles) Profiles.Add(profile);
+        _selectedProfile = settings.ActiveProfile;
+        _cvText = _selectedProfile.CvText;
+        _jobDescriptionText = _selectedProfile.JobDescriptionText;
+        _extraNotes = _selectedProfile.ExtraNotes;
+        _profileName = _selectedProfile.Name;
+        foreach (var story in _selectedProfile.Stories) Stories.Add(story);
+        foreach (var prepared in _selectedProfile.PreparedAnswers) PreparedAnswers.Add(prepared);
+        RebuildFactCards(_cvText);
+        _answerLength = settings.AnswerLength;
+        _answerTone = settings.AnswerTone;
+        _quickFontSize = settings.QuickFontSize;
+        _compactMode = settings.CompactMode;
+        _teleprompter = settings.Teleprompter;
+        _teleprompterSpeed = settings.TeleprompterSpeed;
+        _encryptSettings = settings.EncryptSettings;
+        _useFactCards = settings.UseFactCards;
         _whisperModelPath = settings.WhisperModelPath;
         _llmModelPath = settings.LlmModelPath;
         _selectedModelProfile = ModelProfile.Match(settings.WhisperModelPath, settings.LlmModelPath);
@@ -72,7 +86,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _isTopmost = settings.Topmost;
         _hideFromTaskbar = settings.HideFromTaskbar;
         _windowOpacity = settings.Opacity;
-        _isSetupOpen = string.IsNullOrWhiteSpace(settings.CvText);
+        _isSetupOpen = string.IsNullOrWhiteSpace(_cvText);
 
         _audio.LevelChanged += OnAudioLevel;
         _audio.SpeechStarted += OnSpeechStarted;
@@ -326,6 +340,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         CancelGeneration();
         _turns.Clear();
+        History.Clear();
         _turnTracker.Reset();
         _lastHeardText = string.Empty;
         _activeQuestion = string.Empty;
@@ -592,7 +607,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// Cancel whatever is being generated and start answering <paramref name="question"/>. UI thread only.
     /// <paramref name="continuesActive"/>: the question is the in-progress one plus more words (not a new question).
     /// </summary>
-    private void StartAnswer(string question, bool continuesActive)
+    private void StartAnswer(string question, bool continuesActive, bool forceFresh = false)
     {
         if (!_llm.IsLoaded)
         {
@@ -605,8 +620,28 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (!continuesActive && !_generationTask.IsCompleted && !string.IsNullOrEmpty(_activeQuestion)
             && !string.IsNullOrWhiteSpace(QuickResponse) && _activeQuestion != question)
         {
-            _turns.Add(new ConversationTurn(_activeQuestion, QuickResponse, DeepResponse, DateTime.Now));
+            AddTurn(new ConversationTurn(_activeQuestion, QuickResponse, DeepResponse, DateTime.Now));
         }
+
+        var type = QuestionClassifier.Classify(question);
+        QuestionTypeLabel = QuestionClassifier.Label(type);
+
+        // Prepared before the call or saved with 👍: show it instantly instead of generating.
+        if (!forceFresh && FindPreparedAnswer(question) is { } prepared)
+        {
+            CancelGeneration();
+            ++_generationId;
+            _activeQuestion = string.Empty;
+            _turnTracker.AnswerFinished();
+            QuickResponse = prepared.QuickAnswer;
+            DeepResponse = prepared.DeepAnswer;
+            AnswerBadge = prepared.Origin == "liked" ? "👍 your saved answer" : "⚡ prepared answer";
+            UpdateUnsupportedClaims();
+            AddTurn(new ConversationTurn(question, prepared.QuickAnswer, prepared.DeepAnswer, DateTime.Now));
+            SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle, "Shown instantly from your prepared answers. Press ↻ for a fresh one.");
+            return;
+        }
+        AnswerBadge = string.Empty;
 
         CancelGeneration();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -625,22 +660,32 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SetStatus(AppStatus.Thinking, string.Empty);
 
         string systemPrompt = BuildSystemPrompt();
-        string cvText = CvText;
-        var history = _turns.TakeLast(Math.Max(0, HistoryTurns)).ToList();
+        string userMessage = BuildUserMessage(question, type);
         int maxTokens = MaxTokens;
         float temperature = (float)Temperature;
+        int bullets = PromptBuilder.BulletCount(AnswerLength);
 
-        _generationTask = RunGenerationAsync(id, question, systemPrompt, history, maxTokens, temperature, cvText, cts);
+        _generationTask = RunGenerationAsync(id, question, systemPrompt, userMessage, bullets, maxTokens, temperature, cts);
     }
 
-    private async Task RunGenerationAsync(int id, string question, string systemPrompt, List<ConversationTurn> history,
-        int maxTokens, float temperature, string cvText, CancellationTokenSource cts)
+    /// <summary>The question plus its relevant CV fact cards, a matching story, the type hint and follow-up history.</summary>
+    private string BuildUserMessage(string question, QuestionType type)
+    {
+        var cards = CvKnowledge.ForQuestion(_factCards, question, type);
+        string facts = UseFactCards ? CvKnowledge.FormatForPrompt(cards, question) : string.Empty;
+        string story = CvKnowledge.FindStory(Stories.ToList(), question)?.ToPromptText() ?? string.Empty;
+        var history = _turns.TakeLast(Math.Max(0, HistoryTurns)).ToList();
+        return PromptBuilder.BuildUserMessage(question, history, CvText, new AnswerContext(facts, story, QuestionClassifier.Hint(type)));
+    }
+
+    private async Task RunGenerationAsync(int id, string question, string systemPrompt, string userMessage, int bullets,
+        int maxTokens, float temperature, CancellationTokenSource cts)
     {
         var parser = new DualResponseParser();
         bool firstPiece = true;
         try
         {
-            var stats = await _llm.GenerateAsync(systemPrompt, question, history, maxTokens, temperature, piece =>
+            var stats = await _llm.GenerateAsync(systemPrompt, userMessage, maxTokens, temperature, piece =>
             {
                 var (quick, deep) = parser.Append(piece);
                 Ui(() =>
@@ -655,7 +700,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     DeepResponse = deep;
                     UpdateUnsupportedClaims();
                 });
-            }, cts.Token, cvText);
+            }, cts.Token, maxBullets: bullets);
 
             var (finalQuick, finalDeep) = parser.Complete();
             Ui(() =>
@@ -664,8 +709,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 QuickResponse = finalQuick;
                 DeepResponse = finalDeep;
                 UpdateUnsupportedClaims();
-                _turns.Add(new ConversationTurn(question, finalQuick, finalDeep, DateTime.Now));
-                if (_turns.Count > 20) _turns.RemoveAt(0);
+                AddTurn(new ConversationTurn(question, finalQuick, finalDeep, DateTime.Now));
 
                 double tps = stats.GeneratedTokens / Math.Max(0.001, (stats.Total - stats.TimeToFirstToken).TotalSeconds);
                 string stt = LatencyText.StartsWith("speech", StringComparison.Ordinal) ? LatencyText.Split(" · ")[0] + " · " : string.Empty;
@@ -778,7 +822,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         UnsupportedClaims = claims.Count == 0 ? string.Empty : $"⚠ Not in your CV: {string.Join(", ", claims)}. Only say it if true.";
     }
 
-    private string BuildSystemPrompt() => PromptBuilder.BuildSystemPrompt(CvText, JobDescriptionText, ExtraNotes);
+    private string BuildSystemPrompt() => PromptBuilder.BuildSystemPrompt(CvText, JobDescriptionText, ExtraNotes, AnswerLength, AnswerTone);
 
     private void OnAudioLevel(float rms)
     {
@@ -919,9 +963,17 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Copy the view-model state into settings and write settings.json.</summary>
     public void SaveSettings()
     {
-        _settings.CvText = CvText;
-        _settings.JobDescriptionText = JobDescriptionText;
-        _settings.ExtraNotes = ExtraNotes;
+        StoreProfileFields();
+        _settings.Profiles = Profiles.ToList();
+        _settings.ActiveProfileIndex = Math.Max(0, Profiles.IndexOf(SelectedProfile));
+        _settings.AnswerLength = AnswerLength;
+        _settings.AnswerTone = AnswerTone;
+        _settings.QuickFontSize = QuickFontSize;
+        _settings.CompactMode = CompactMode;
+        _settings.Teleprompter = Teleprompter;
+        _settings.TeleprompterSpeed = TeleprompterSpeed;
+        _settings.EncryptSettings = EncryptSettings;
+        _settings.UseFactCards = UseFactCards;
         _settings.AudioDeviceId = SelectedAudioDevice?.Id ?? string.Empty;
         _settings.WhisperModelPath = WhisperModelPath;
         _settings.LlmModelPath = LlmModelPath;

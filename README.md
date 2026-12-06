@@ -1,4 +1,8 @@
-# HelaO2 WhisperCue
+<p align="center"><img src="HelaO2WhisperCue/Assets/helao2-logo.png" alt="HelaO2" width="300"></p>
+
+# WhisperCue
+
+**A product by [HelaO2](https://helao2.com/)** · support: [support@helao2.com](mailto:support@helao2.com) · custom development and freelancing: [helao2.com](https://helao2.com/)
 
 An offline Windows overlay for live interviews and meetings. It listens to the other people on a Google Meet or Microsoft Teams call, transcribes what they say, and streams **two answers** written from **your CV** and tailored to the **job description**:
 
@@ -19,6 +23,24 @@ Meet/Teams audio ─► WASAPI loopback ─► 16 kHz mono ─► voice detector
                                                WPF overlay: two cards fill word by word
 ```
 
+## What's in version 1.1
+
+| | Feature |
+|---|---|
+| 🎯 | **Fact cards**: your CV is split into one card per job, project and section. Facts stay under their company, and the most relevant card is placed next to each question. Tested with a real CV, this stopped the model inventing things like "in my experience at HDFC Bank". Each DEEP bullet shows **"↳ from: …"** so you can check it at a glance. |
+| ⭐ | **Story bank**: save your best STAR stories with tags. A matching question is answered with your story. |
+| 🏷 | **Question types**: intro, behavioural (STAR), technical, motivation, strengths, salary, and "do you have questions for us?", each answered in the right shape. |
+| ⚡ | **Prep pack**: generates the 10 most likely questions with ready answers before the call. When one is asked, the answer appears instantly. Export a Markdown prep report. |
+| 👍 | **Ratings**: 👍 saves an answer so it's shown instantly next time. 👎 or ↻ writes a fresh one. |
+| 🎤 | **Practice mode**: the app reads a likely question aloud, listens to your spoken answer, then scores it with tips and a stronger version. |
+| 🕘 | **History**: every question and answer of the session. Export an interview summary or draft a thank-you email. |
+| 🗂 | **Profiles**: one per job application (CV version, job description, stories, prepared answers). |
+| ✍ | **Answer style**: Short, Normal or Detailed; Professional, Friendly, or Simple for non-technical interviewers. |
+| 🖥 | **Display**: text size, compact QUICK-only mode, teleprompter scrolling, and click-through (`Ctrl+Shift+K`) so the overlay never steals a click. |
+| 🔒 | **Privacy**: settings (your CV) are encrypted for your Windows user (DPAPI). Everything runs offline. |
+| 🧰 | **Installer** with Start-menu and desktop shortcuts and an optional model download. **Copy diagnostics** for support emails. |
+| ✨ | HelaO2 branding: app icon, splash screen, animated status, About and credits. |
+
 ## Requirements
 
 - Windows 10 version 2004 or later, or Windows 11 (64-bit). Version 2004 is needed for *hide from screen share*.
@@ -28,7 +50,11 @@ Meet/Teams audio ─► WASAPI loopback ─► 16 kHz mono ─► voice detector
 
 ## 1. Install
 
-### Option A: download the ready-made app (no .NET SDK needed)
+### Option A: installer (easiest)
+
+Download `WhisperCue-Setup-Cpu-1.1.0.exe` (or `-Vulkan` / `-Cuda` for a graphics card) from [Releases](https://github.com/lasakaru/whispercue/releases) and run it. It installs for your user only (no admin needed) and adds Start-menu and desktop shortcuts. Tick **Download the AI models now** to get the Fast profile during setup. Windows may show "Windows protected your PC" because the app isn't code-signed: click **More info → Run anyway**.
+
+### Option B: download the ready-made app as a zip (no .NET SDK needed)
 
 1. Open the [Releases page](https://github.com/lasakaru/whispercue/releases) and download the zip that fits your PC:
    - `HelaO2WhisperCue-win-x64-Cpu.zip` works on every PC
@@ -41,7 +67,7 @@ The models are also in the [`models-v1` release](https://github.com/lasakaru/whi
 
 > **Publishing the releases (repo owner, one time):** go to **Actions → Windows build → Run workflow**, tick **Publish GitHub releases**, and run it. GitHub's servers download the five models from Hugging Face, check each against `scripts/models.sha256`, and upload them to `models-v1` (the 7B model in 3 parts). They then build the CPU, Vulkan and CUDA zips and publish them as release `v1.0.0`. Without this, each push still builds the three zips, which you can download from that run's **Artifacts**.
 
-### Option B: build from source
+### Option C: build from source
 
 ```powershell
 git clone https://github.com/lasakaru/whispercue.git
@@ -187,6 +213,12 @@ HelaO2WhisperCue/
   Models/AppSettings.cs           settings.json persistence
   Models/ConversationTurn.cs      Q&A history for follow-up questions
   Models/ModelProfile.cs          Fast / Accurate / Fastest / Best model pairs
+  Models/JobProfile.cs            per-job profile: CV, job description, stories, prepared answers
+  Services/CvKnowledge.cs         CV fact cards, relevant-card retrieval, bullet sources, story matching
+  Services/QuestionClassifier.cs  question types and answer-shape hints
+  Services/SecureStore.cs         DPAPI encryption of settings
+  ViewModels/MainViewModel.*.cs   Content (profiles, stories, ratings), Prep, Practice, Ui (About, diagnostics), Demo
+  Assets/                         HelaO2 logo, mark and app icon
   Services/AudioCaptureService.cs WASAPI loopback, downmix and resample to 16 kHz, voice detection with 250 ms pre-roll and adaptive noise floor
   Services/AudioCaptureHub.cs     one capture per output device (Teams headset + browser speakers at once)
   Services/MicActivityMonitor.cs  when the user speaks (mic voice activity only), ignoring speaker leakage
@@ -199,7 +231,8 @@ HelaO2WhisperCue/
   Services/DocumentTextLoader.cs  .txt / .md / .docx import
   ViewModels/MainViewModel.cs     MVVM state, commands, pipeline orchestration
 scripts/download-models.ps1       downloads a model profile (GitHub release first, Hugging Face fallback), checks SHA-256
-.github/workflows/windows-build.yml   builds the CPU, Vulkan and CUDA zips on Windows and attaches them to releases
+.github/workflows/windows-build.yml   builds zips + installers (CPU, Vulkan, CUDA) on Windows, renders real screenshots, publishes releases
+installer/WhisperCue.iss          Inno Setup installer script
 demo/whispercue-demo.mp4          replay of a real end-to-end test run
 ```
 
@@ -210,3 +243,13 @@ The model files in the `models-v1` release are redistributed unmodified. The Qwe
 ## A note on use
 
 Many companies don't allow live assistance during interviews or assessments. Check the rules for your situation. The app also works as a meeting and prep tool: practise with mock interview recordings, or use it in team meetings to recall project details from your own CV.
+
+## Support and custom development
+
+WhisperCue is made by **HelaO2**.
+
+- 🌐 Website: [helao2.com](https://helao2.com/)
+- ✉️ Support: [support@helao2.com](mailto:support@helao2.com). In the app, **Setup → About → Copy diagnostics** puts the useful details (never your CV) on the clipboard for your email.
+- 🛠 Custom versions, AI assistants for your business, and web, desktop or mobile apps: email [support@helao2.com](mailto:support@helao2.com) with "Custom development" in the subject.
+
+© HelaO2. All rights reserved.

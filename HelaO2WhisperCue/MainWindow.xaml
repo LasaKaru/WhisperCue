@@ -6,8 +6,9 @@
         xmlns:vm="clr-namespace:HelaO2WhisperCue.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
-        Title="WhisperCue"
-        Width="780" Height="640" MinWidth="420" MinHeight="360"
+        Title="WhisperCue by HelaO2"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="780" Height="640" MinWidth="440" MinHeight="380"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="CanResizeWithGrip"
         Topmost="{Binding IsTopmost}"
@@ -20,411 +21,902 @@
         <KeyBinding Key="Escape" Command="{Binding ToggleSetupCommand}" />
     </Window.InputBindings>
 
-    <Border Background="{StaticResource BgBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12">
-        <Grid Margin="12,8,12,10">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />  <!-- title / window bar -->
-                <RowDefinition Height="Auto" />  <!-- action bar -->
-                <RowDefinition Height="Auto" />  <!-- setup drawer -->
-                <RowDefinition Height="Auto" />  <!-- transcript strip -->
-                <RowDefinition Height="*" />     <!-- dual responses -->
-                <RowDefinition Height="Auto" />  <!-- footer -->
-            </Grid.RowDefinitions>
+    <Grid>
+        <!-- ===================================== Main HUD ===================================== -->
+        <Border x:Name="Shell" Background="{StaticResource BgBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12">
+            <Grid Margin="12,8,12,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />  <!-- title bar -->
+                    <RowDefinition Height="Auto" />  <!-- actions -->
+                    <RowDefinition Height="Auto" />  <!-- setup drawer -->
+                    <RowDefinition Height="Auto" />  <!-- transcript -->
+                    <RowDefinition Height="*" />     <!-- answers -->
+                    <RowDefinition Height="Auto" />  <!-- footer -->
+                </Grid.RowDefinitions>
 
-            <!-- ================= Title bar (drag area) ================= -->
-            <Grid Grid.Row="0" x:Name="TitleBar" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+                <!-- ============ Title bar (drag area) ============ -->
+                <Grid Grid.Row="0" x:Name="TitleBar" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse Width="9" Height="9" Fill="{StaticResource AccentBrush}" Margin="0,0,7,0" />
-                    <TextBlock Text="WhisperCue" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
-                </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- HelaO2 "O" mark: the pulse line runs while the app is thinking -->
+                        <Grid Width="22" Height="22" Margin="0,0,7,0">
+                            <Ellipse Fill="{StaticResource BrandNavyBrush}" Stroke="#C8D0DA" StrokeThickness="1" />
+                            <Ellipse Width="13" Height="13" Fill="White" />
+                            <Polyline x:Name="PulseLine" Points="5.5,11 8.5,11 9.5,10 11,14 12.5,7.5 13.5,11 16.5,11" Stroke="Black" StrokeThickness="1.3"
+                                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                <Polyline.Style>
+                                    <Style TargetType="Polyline">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBusyThinking}" Value="True">
+                                                <Setter Property="StrokeDashArray" Value="2 1.2" />
+                                                <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
+                                                <DataTrigger.EnterActions>
+                                                    <BeginStoryboard x:Name="PulseRun">
+                                                        <Storyboard>
+                                                            <DoubleAnimation Storyboard.TargetProperty="StrokeDashOffset" From="0" To="-6.4" Duration="0:0:0.6" RepeatBehavior="Forever" />
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </DataTrigger.EnterActions>
+                                                <DataTrigger.ExitActions>
+                                                    <StopStoryboard BeginStoryboardName="PulseRun" />
+                                                </DataTrigger.ExitActions>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Polyline.Style>
+                            </Polyline>
+                        </Grid>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="WhisperCue" FontWeight="SemiBold" FontSize="13" />
+                            <Button Style="{StaticResource LinkButton}" Command="{Binding ShowAboutCommand}" Margin="0,-2,0,0">
+                                <TextBlock Text="by HelaO2" FontSize="9.5" Foreground="{StaticResource MutedBrush}" />
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
 
-                <!-- Status pill -->
-                <Border Grid.Column="1" x:Name="StatusPill" CornerRadius="9" Padding="9,2" Margin="12,0,10,0" VerticalAlignment="Center" BorderThickness="1">
+                    <!-- Status pill with a breathing dot -->
+                    <Border Grid.Column="1" CornerRadius="9" Padding="7,2,9,2" Margin="12,0,10,0" VerticalAlignment="Center" BorderThickness="1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#1A8A93A0" />
+                                <Setter Property="BorderBrush" Value="#408A93A0" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="LISTENING">
+                                        <Setter Property="Background" Value="#1A00E5A8" />
+                                        <Setter Property="BorderBrush" Value="#6600E5A8" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="LOADING MODELS">
+                                        <Setter Property="Background" Value="#1AFFB547" />
+                                        <Setter Property="BorderBrush" Value="#66FFB547" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="THINKING">
+                                        <Setter Property="Background" Value="#1AB68CFF" />
+                                        <Setter Property="BorderBrush" Value="#66B68CFF" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="STREAMING">
+                                        <Setter Property="Background" Value="#1A4DA3FF" />
+                                        <Setter Property="BorderBrush" Value="#664DA3FF" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="WAITING">
+                                        <Setter Property="Background" Value="#1A4DD0E1" />
+                                        <Setter Property="BorderBrush" Value="#664DD0E1" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="ERROR">
+                                        <Setter Property="Background" Value="#1AFF5C7A" />
+                                        <Setter Property="BorderBrush" Value="#66FF5C7A" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="StatusDot" Width="6" Height="6" Margin="0,0,5,0" VerticalAlignment="Center" Fill="{Binding Foreground, ElementName=StatusLabel}">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsListening}" Value="True">
+                                                <DataTrigger.EnterActions>
+                                                    <BeginStoryboard x:Name="Breathe">
+                                                        <Storyboard>
+                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="1" To="0.25" Duration="0:0:0.9" AutoReverse="True" RepeatBehavior="Forever" />
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </DataTrigger.EnterActions>
+                                                <DataTrigger.ExitActions>
+                                                    <StopStoryboard BeginStoryboardName="Breathe" />
+                                                </DataTrigger.ExitActions>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+                            <TextBlock x:Name="StatusLabel" Text="{Binding StatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="SemiBold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding StatusText}" Value="LISTENING">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding StatusText}" Value="LOADING MODELS">
+                                                <Setter Property="Foreground" Value="{StaticResource WarnBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding StatusText}" Value="THINKING">
+                                                <Setter Property="Foreground" Value="{StaticResource PurpleBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding StatusText}" Value="STREAMING">
+                                                <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding StatusText}" Value="WAITING">
+                                                <Setter Property="Foreground" Value="#4DD0E1" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding StatusText}" Value="ERROR">
+                                                <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- THEM meter + YOU badge -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="THEM" Style="{StaticResource LabelText}" Margin="0,0,5,0" />
+                        <ProgressBar Style="{StaticResource LevelMeter}" Value="{Binding AudioLevel, Mode=OneWay}" Width="90" VerticalAlignment="Center" />
+                        <Border CornerRadius="8" Padding="6,1" Margin="8,0,0,0" BorderThickness="1"
+                                Visibility="{Binding DetectMyVoice, Converter={StaticResource BoolToVis}}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderBrush" Value="#3A414C" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUserSpeaking}" Value="True">
+                                            <Setter Property="Background" Value="#3300E5A8" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE720;" Style="{StaticResource Icon}" FontSize="10" Margin="0,0,4,0" Foreground="{Binding Foreground, ElementName=YouText}" />
+                                <TextBlock x:Name="YouText" Text="YOU" FontFamily="{StaticResource MonoFont}" FontSize="10.5">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsUserSpeaking}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Window controls -->
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Style="{StaticResource Chip}" Background="#1AFFB547" BorderBrush="#66FFB547" Margin="0,0,8,0"
+                                Visibility="{Binding IsClickThrough, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="click-through · Ctrl+Shift+K" FontSize="10" Foreground="{StaticResource WarnBrush}" />
+                        </Border>
+                        <ToggleButton Style="{StaticResource SwitchToggle}" IsChecked="{Binding IsInvisible}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xED1A;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,4,0" />
+                                <TextBlock Text="Invisible" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton Style="{StaticResource SwitchToggle}" IsChecked="{Binding IsTopmost}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE718;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,4,0" />
+                                <TextBlock Text="Top" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <Slider Width="60" Minimum="0.4" Maximum="1" SmallChange="0.05" LargeChange="0.1" Value="{Binding WindowOpacity}" />
+                        <TextBlock Text="{Binding WindowOpacity, Converter={StaticResource Percent}}" Style="{StaticResource LabelText}" Width="32" Margin="5,0,2,0" />
+                        <Button Style="{StaticResource IconButton}" Click="Minimize_Click">
+                            <TextBlock Text="&#xE921;" Style="{StaticResource Icon}" FontSize="10" />
+                        </Button>
+                        <Button Style="{StaticResource CloseButton}" Click="Close_Click">
+                            <TextBlock Text="&#xE8BB;" Style="{StaticResource Icon}" FontSize="10" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- ============ Action bar ============ -->
+                <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                    <Button Command="{Binding ToggleListeningCommand}" Padding="13,6">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsListening}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource DangerBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
+                                        <Setter Property="Foreground" Value="White" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding IsListening, Converter={StaticResource BoolToText}, ConverterParameter=&#xE71A;|&#xE720;}" Style="{StaticResource Icon}" Margin="0,0,6,0" />
+                            <TextBlock Text="{Binding IsListening, Converter={StaticResource BoolToText}, ConverterParameter=Stop|Start Listening}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource HudButton}" Command="{Binding TriggerNowCommand}" Padding="11,6">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" Margin="0,0,6,0" Foreground="{StaticResource WarnBrush}" />
+                            <TextBlock Text="Answer now" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource HudButton}" Command="{Binding ClearCommand}" Padding="11,6">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE75C;" Style="{StaticResource Icon}" Margin="0,0,6,0" />
+                            <TextBlock Text="Clear" />
+                        </StackPanel>
+                    </Button>
+                    <ToggleButton Style="{StaticResource HudToggleButton}" IsChecked="{Binding IsSetupOpen}" Padding="11,6">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE713;" Style="{StaticResource Icon}" Margin="0,0,6,0" />
+                            <TextBlock Text="Setup" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <ToggleButton Style="{StaticResource SwitchToggle}" Content="Auto-answer" IsChecked="{Binding AutoAnswer}" Margin="6,0,10,0" />
+                    <ToggleButton Style="{StaticResource SwitchToggle}" Content="Smart filter" IsChecked="{Binding SmartFilter}" />
+                </WrapPanel>
+
+                <!-- ============ Setup drawer (tabs) ============ -->
+                <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,0,0,8" Padding="12,8,12,10" RenderTransformOrigin="0.5,0"
+                        Visibility="{Binding IsSetupOpen, Converter={StaticResource BoolToVis}}">
+                    <Border.RenderTransform>
+                        <TranslateTransform />
+                    </Border.RenderTransform>
                     <Border.Style>
-                        <Style TargetType="Border">
-                            <Setter Property="Background" Value="#1A8A93A0" />
-                            <Setter Property="BorderBrush" Value="#408A93A0" />
+                        <Style TargetType="Border" BasedOn="{StaticResource Card}">
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding StatusText}" Value="LISTENING">
-                                    <Setter Property="Background" Value="#1A00E5A8" />
-                                    <Setter Property="BorderBrush" Value="#6600E5A8" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding StatusText}" Value="LOADING MODELS">
-                                    <Setter Property="Background" Value="#1AFFB547" />
-                                    <Setter Property="BorderBrush" Value="#66FFB547" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding StatusText}" Value="THINKING">
-                                    <Setter Property="Background" Value="#1AB68CFF" />
-                                    <Setter Property="BorderBrush" Value="#66B68CFF" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding StatusText}" Value="STREAMING">
-                                    <Setter Property="Background" Value="#1A4DA3FF" />
-                                    <Setter Property="BorderBrush" Value="#664DA3FF" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding StatusText}" Value="WAITING">
-                                    <Setter Property="Background" Value="#1A4DD0E1" />
-                                    <Setter Property="BorderBrush" Value="#664DD0E1" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding StatusText}" Value="ERROR">
-                                    <Setter Property="Background" Value="#1AFF5C7A" />
-                                    <Setter Property="BorderBrush" Value="#66FF5C7A" />
-                                </DataTrigger>
+                                <Trigger Property="IsVisible" Value="True">
+                                    <Trigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.18" />
+                                                <DoubleAnimation Storyboard.TargetProperty="RenderTransform.(TranslateTransform.Y)" From="-8" To="0" Duration="0:0:0.18">
+                                                    <DoubleAnimation.EasingFunction>
+                                                        <CubicEase EasingMode="EaseOut" />
+                                                    </DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.EnterActions>
+                                </Trigger>
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
-                    <TextBlock Text="{Binding StatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" FontWeight="SemiBold">
+
+                    <TabControl SelectedIndex="{Binding SetupTabIndex}" MaxHeight="440">
+                        <!-- 0: CV & Job -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="CV &amp; Job" /></StackPanel>
+                            </TabItem.Header>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock Text="PROFILE" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,3" Command="{Binding DeleteProfileCommand}">
+                                            <TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="11" />
+                                        </Button>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Padding="8,3" Command="{Binding NewProfileCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,4,0" /><TextBlock Text="New" FontSize="11" /></StackPanel>
+                                        </Button>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Padding="8,3" Content="Rename" FontSize="11" Command="{Binding RenameProfileCommand}" />
+                                        <TextBox DockPanel.Dock="Right" Width="150" Margin="0,0,6,0" Text="{Binding ProfileName, UpdateSourceTrigger=PropertyChanged}" FontSize="11.5" />
+                                        <ComboBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" DisplayMemberPath="Name" Margin="0,0,6,0" />
+                                    </DockPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <DockPanel>
+                                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="MY CV" Style="{StaticResource LabelText}" />
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,2" FontSize="11" Command="{Binding LoadCvFileCommand}">
+                                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8E5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,4,0" /><TextBlock Text="Load .txt/.md/.docx" /></StackPanel>
+                                                </Button>
+                                            </DockPanel>
+                                            <TextBox Text="{Binding CvText, UpdateSourceTrigger=PropertyChanged, Delay=500}" Height="140" AcceptsReturn="True" AcceptsTab="True"
+                                                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5" />
+                                        </DockPanel>
+                                        <DockPanel Grid.Column="2">
+                                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="JOB DESCRIPTION" Style="{StaticResource LabelText}" />
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,2" FontSize="11" Command="{Binding LoadJdFileCommand}">
+                                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8E5;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,4,0" /><TextBlock Text="Load file" /></StackPanel>
+                                                </Button>
+                                            </DockPanel>
+                                            <TextBox Text="{Binding JobDescriptionText, UpdateSourceTrigger=PropertyChanged, Delay=500}" Height="140" AcceptsReturn="True" AcceptsTab="True"
+                                                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5" />
+                                        </DockPanel>
+                                    </Grid>
+                                    <TextBlock Text="EXTRA NOTES (name, notice period, salary range, 3-5 things to emphasise)" Style="{StaticResource LabelText}" Margin="0,10,0,4" />
+                                    <TextBox Text="{Binding ExtraNotes, UpdateSourceTrigger=PropertyChanged, Delay=500}" Height="42" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5" />
+                                    <TextBlock Text="FACT CARDS" Style="{StaticResource LabelText}" Margin="0,10,0,2" />
+                                    <TextBlock Text="{Binding FactCardSummary}" Style="{StaticResource HelpText}" Margin="0,0,0,4" />
+                                    <ListBox ItemsSource="{Binding FactCards}" Height="84" FontSize="11.5" />
+                                    <DockPanel Margin="0,10,0,0" LastChildFill="True">
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Margin="0" Padding="14,6" Command="{Binding SaveAndWarmupCommand}"
+                                                IsEnabled="{Binding IsBusy, Converter={StaticResource InvertBool}}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Save &amp; Warmup Cache" /></StackPanel>
+                                        </Button>
+                                        <TextBlock Text="Warm-up loads the models and pre-computes your CV + job so each answer starts in about a second." Style="{StaticResource HelpText}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 1: Stories -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE734;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Stories" /></StackPanel>
+                            </TabItem.Header>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="200" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Top" Text="Your best stories, told in STAR form. A question that matches a story's tags is answered with that story." Style="{StaticResource HelpText}" Margin="0,0,0,6" />
+                                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
+                                        <Button Style="{StaticResource HudButton}" Padding="8,3" Command="{Binding AddStoryCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,4,0" /><TextBlock Text="Add" FontSize="11" /></StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource HudButton}" Padding="8,3" Command="{Binding DeleteStoryCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,4,0" /><TextBlock Text="Delete" FontSize="11" /></StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                    <ListBox ItemsSource="{Binding Stories}" SelectedItem="{Binding SelectedStory}" MinHeight="150" FontSize="12" />
+                                </DockPanel>
+                                <StackPanel Grid.Column="2" Visibility="{Binding SelectedStory, Converter={StaticResource NullToCollapsed}}">
+                                    <TextBlock Text="TITLE" Style="{StaticResource LabelText}" Margin="0,0,0,3" />
+                                    <TextBox Text="{Binding SelectedStory.Title, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Text="TAGS (comma-separated topics it answers)" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
+                                    <TextBox Text="{Binding SelectedStory.Tags, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Text="SITUATION / TASK" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
+                                    <TextBox Text="{Binding SelectedStory.Situation, UpdateSourceTrigger=PropertyChanged}" Height="40" TextWrapping="Wrap" AcceptsReturn="True" />
+                                    <TextBox Text="{Binding SelectedStory.Task, UpdateSourceTrigger=PropertyChanged}" Height="30" TextWrapping="Wrap" AcceptsReturn="True" Margin="0,4,0,0" />
+                                    <TextBlock Text="ACTION (what I did)" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
+                                    <TextBox Text="{Binding SelectedStory.Action, UpdateSourceTrigger=PropertyChanged}" Height="40" TextWrapping="Wrap" AcceptsReturn="True" />
+                                    <TextBlock Text="RESULT (numbers if you have them)" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
+                                    <TextBox Text="{Binding SelectedStory.Result, UpdateSourceTrigger=PropertyChanged}" Height="30" TextWrapping="Wrap" AcceptsReturn="True" />
+                                    <Button Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Margin="0,8,0,0" Padding="12,5" Command="{Binding SaveStoriesCommand}">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Save stories" /></StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </TabItem>
+
+                        <!-- 2: Prep -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE945;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Prep" /></StackPanel>
+                            </TabItem.Header>
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top">
+                                    <TextBlock Text="{Binding PrepStatus}" Style="{StaticResource HelpText}" FontSize="11.5" />
+                                    <ProgressBar Style="{StaticResource LevelMeter}" Value="{Binding PrepProgress, Mode=OneWay}" Margin="0,6,0,0"
+                                                 Visibility="{Binding IsPreparing, Converter={StaticResource BoolToVis}}" />
+                                    <WrapPanel Margin="0,8,0,8">
+                                        <Button Style="{StaticResource AccentButton}" Padding="12,5" Command="{Binding GeneratePrepPackCommand}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE945;" Style="{StaticResource Icon}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding IsPreparing, Converter={StaticResource BoolToText}, ConverterParameter=Stop|Generate prep pack (10 likely questions)}" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource HudButton}" Padding="10,5" Command="{Binding ExportPrepReportCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72D;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Export prep report" /></StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource HudButton}" Padding="10,5" Command="{Binding DeletePreparedAnswerCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Delete selected" /></StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ListBox ItemsSource="{Binding PreparedAnswers}" SelectedItem="{Binding SelectedPreparedAnswer}" MinHeight="140" FontSize="11.5">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="&#xE945; " Style="{StaticResource Icon}" FontSize="10" Foreground="{StaticResource WarnBrush}" />
+                                                    <TextBlock Text="{Binding Question}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <Border Grid.Column="2" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding SelectedPreparedAnswer.Question}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding SelectedPreparedAnswer.QuickAnswer}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                                <TextBlock Text="{Binding SelectedPreparedAnswer.DeepAnswer}" TextWrapping="Wrap" Foreground="#C9D1DC" Margin="0,6,0,0" FontSize="11.5" />
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Grid>
+                            </DockPanel>
+                        </TabItem>
+
+                        <!-- 3: Practice -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Practice" /></StackPanel>
+                            </TabItem.Header>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding PracticeStatus}" Style="{StaticResource HelpText}" FontSize="11.5" />
+                                    <WrapPanel Margin="0,8,0,8">
+                                        <Button Style="{StaticResource AccentButton}" Padding="12,5" Command="{Binding NextPracticeQuestionCommand}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding IsPracticing, Converter={StaticResource BoolToText}, ConverterParameter=&#xE73E;|&#xE768;}" Style="{StaticResource Icon}" Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding IsPracticing, Converter={StaticResource BoolToText}, ConverterParameter=Done|Next question}" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource HudButton}" Padding="10,5" Command="{Binding StopPracticeCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Stop" /></StackPanel>
+                                        </Button>
+                                        <ToggleButton Style="{StaticResource SwitchToggle}" Content="Read questions aloud" IsChecked="{Binding SpeakPracticeQuestions}" Margin="8,0,0,0" />
+                                    </WrapPanel>
+                                    <Border Style="{StaticResource Card}" Background="{StaticResource InputBrush}" Padding="10,8" Margin="0,0,0,6">
+                                        <TextBlock Text="{Binding PracticeQuestion}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    </Border>
+                                    <TextBlock Text="WHAT YOU SAID" Style="{StaticResource LabelText}" Margin="0,4,0,3" />
+                                    <TextBox Text="{Binding PracticeTranscript, Mode=OneWay}" IsReadOnly="True" Height="54" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" />
+                                    <TextBlock Text="COACH FEEDBACK" Style="{StaticResource LabelText}" Margin="0,8,0,3" />
+                                    <TextBox Text="{Binding PracticeFeedback, Mode=OneWay}" IsReadOnly="True" Height="110" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Foreground="#C9D1DC" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 4: History -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE81C;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="History" /></StackPanel>
+                            </TabItem.Header>
+                            <DockPanel>
+                                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                    <Button Style="{StaticResource HudButton}" Padding="10,5" Command="{Binding ExportSummaryCommand}">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72D;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Export interview summary" /></StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource HudButton}" Padding="10,5" Command="{Binding DraftThankYouCommand}">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE715;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Draft thank-you email" /></StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource HudButton}" Padding="10,5" Command="{Binding CopyThankYouCommand}">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Copy email" /></StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ListBox ItemsSource="{Binding History}" SelectedItem="{Binding SelectedHistoryTurn}" MinHeight="140" FontSize="11.5">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding Timestamp, StringFormat={}{0:HH:mm}}" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                                    <TextBlock Text="{Binding Question}" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBox Grid.Column="2" Text="{Binding ThankYouDraft}" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontSize="11.5" />
+                                </Grid>
+                            </DockPanel>
+                        </TabItem>
+
+                        <!-- 5: Audio & Voice -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE767;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Audio &amp; Voice" /></StackPanel>
+                            </TabItem.Header>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="LISTEN TO (keep &quot;All output devices&quot; to hear Teams and a browser Meet/Zoom at the same time)" Style="{StaticResource LabelText}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Command="{Binding RefreshDevicesCommand}">
+                                            <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" />
+                                        </Button>
+                                        <ComboBox ItemsSource="{Binding AudioDevices}" SelectedItem="{Binding SelectedAudioDevice}" DisplayMemberPath="Name" />
+                                    </DockPanel>
+
+                                    <TextBlock Text="MY MICROPHONE (only to know WHEN you speak; never recorded or transcribed during interviews)" Style="{StaticResource LabelText}" Margin="0,12,0,4" TextWrapping="Wrap" />
+                                    <DockPanel>
+                                        <ToggleButton DockPanel.Dock="Left" Style="{StaticResource SwitchToggle}" Content="Detect my voice" IsChecked="{Binding DetectMyVoice}" />
+                                        <ComboBox ItemsSource="{Binding MicDevices}" SelectedItem="{Binding SelectedMicDevice}" DisplayMemberPath="Name" IsEnabled="{Binding DetectMyVoice}" />
+                                    </DockPanel>
+
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="58" />
+                                            <ColumnDefinition Width="18" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="58" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="28" />
+                                            <RowDefinition Height="28" />
+                                            <RowDefinition Height="28" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Silence threshold" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="0" Grid.Column="1" Minimum="0.002" Maximum="0.08" SmallChange="0.001" LargeChange="0.005" Value="{Binding SilenceThreshold}" />
+                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding SilenceThreshold, StringFormat={}{0:0.000}}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Row="0" Grid.Column="4" Text="Pause trigger" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="0" Grid.Column="5" Minimum="500" Maximum="2500" SmallChange="50" LargeChange="100" IsSnapToTickEnabled="True" TickFrequency="50" Value="{Binding PauseTriggerMs}" />
+                                        <TextBlock Grid.Row="0" Grid.Column="6" Text="{Binding PauseTriggerMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Mic sensitivity" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="1" Grid.Column="1" Minimum="0.005" Maximum="0.08" SmallChange="0.001" LargeChange="0.005" Value="{Binding MicThreshold}" IsEnabled="{Binding DetectMyVoice}" />
+                                        <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding MicThreshold, StringFormat={}{0:0.000}}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Row="1" Grid.Column="4" Text="Extra wait" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="1" Grid.Column="5" Minimum="500" Maximum="3000" SmallChange="100" LargeChange="250" IsSnapToTickEnabled="True" TickFrequency="100"
+                                                Value="{Binding ExtraWaitMs}" IsEnabled="{Binding WaitForCompleteQuestions}" />
+                                        <TextBlock Grid.Row="1" Grid.Column="6" Text="{Binding ExtraWaitMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+
+                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Min speech" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="2" Grid.Column="1" Minimum="300" Maximum="2500" SmallChange="50" LargeChange="100" IsSnapToTickEnabled="True" TickFrequency="50" Value="{Binding MinSpeechMs}" />
+                                        <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding MinSpeechMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                        <ToggleButton Grid.Row="2" Grid.Column="4" Grid.ColumnSpan="3" Style="{StaticResource SwitchToggle}" Content="Live partial transcript" IsChecked="{Binding LivePartials}" />
+                                    </Grid>
+                                    <ToggleButton Style="{StaticResource SwitchToggle}" Margin="0,8,0,0" IsChecked="{Binding WaitForCompleteQuestions}"
+                                                  Content="Wait when a question sounds unfinished (&quot;Tell me about a time when you…&quot;) instead of answering half of it" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 6: Models & Answers -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Models &amp; Answers" /></StackPanel>
+                            </TabItem.Header>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="ANSWER STYLE" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                    <WrapPanel>
+                                        <TextBlock Text="Length" Style="{StaticResource LabelText}" Margin="0,0,6,0" />
+                                        <ComboBox ItemsSource="{Binding AnswerLengths}" SelectedItem="{Binding AnswerLength}" Width="110" Margin="0,0,14,0" />
+                                        <TextBlock Text="Tone" Style="{StaticResource LabelText}" Margin="0,0,6,0" />
+                                        <ComboBox ItemsSource="{Binding AnswerTones}" SelectedItem="{Binding AnswerTone}" Width="130" Margin="0,0,14,0" />
+                                        <ToggleButton Style="{StaticResource SwitchToggle}" Content="Relevant CV facts next to each question (recommended: far fewer made-up claims, ~1 s slower on CPU)" IsChecked="{Binding UseFactCards}" />
+                                    </WrapPanel>
+
+                                    <TextBlock Text="MODEL PROFILE (speed vs accuracy)" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
+                                    <ComboBox ItemsSource="{Binding ModelProfiles}" SelectedItem="{Binding SelectedModelProfile}" DisplayMemberPath="Name" />
+                                    <TextBlock Text="{Binding SelectedModelProfile.Description}" Style="{StaticResource HelpText}" Margin="0,4,0,0" />
+                                    <TextBlock Text="WHISPER MODEL (.bin)" Style="{StaticResource LabelText}" Margin="0,10,0,4" />
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="Browse…" Command="{Binding BrowseWhisperModelCommand}" />
+                                        <TextBox Text="{Binding WhisperModelPath, UpdateSourceTrigger=LostFocus}" FontFamily="{StaticResource MonoFont}" FontSize="11" />
+                                    </DockPanel>
+                                    <TextBlock Text="LLM MODEL (.gguf)" Style="{StaticResource LabelText}" Margin="0,8,0,4" />
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="Browse…" Command="{Binding BrowseLlmModelCommand}" />
+                                        <TextBox Text="{Binding LlmModelPath, UpdateSourceTrigger=LostFocus}" FontFamily="{StaticResource MonoFont}" FontSize="11" />
+                                    </DockPanel>
+
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="54" />
+                                            <ColumnDefinition Width="18" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="54" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="28" />
+                                            <RowDefinition Height="28" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Max tokens" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="0" Grid.Column="1" Minimum="96" Maximum="600" SmallChange="8" LargeChange="40" IsSnapToTickEnabled="True" TickFrequency="8" Value="{Binding MaxTokens}" />
+                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding MaxTokens}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Row="0" Grid.Column="4" Text="Temperature" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="0" Grid.Column="5" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1" IsSnapToTickEnabled="True" TickFrequency="0.05" Value="{Binding Temperature}" />
+                                        <TextBlock Grid.Row="0" Grid.Column="6" Text="{Binding Temperature, StringFormat={}{0:0.00}}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="History turns" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="6" IsSnapToTickEnabled="True" TickFrequency="1" Value="{Binding HistoryTurns}" />
+                                        <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding HistoryTurns}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                        <StackPanel Grid.Row="1" Grid.Column="4" Grid.ColumnSpan="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="Threads" Style="{StaticResource LabelText}" Margin="0,0,5,0" />
+                                            <TextBox Width="38" Text="{Binding CpuThreads, UpdateSourceTrigger=LostFocus}" HorizontalContentAlignment="Center" />
+                                            <TextBlock Text="GPU layers" Style="{StaticResource LabelText}" Margin="10,0,5,0" />
+                                            <TextBox Width="38" Text="{Binding GpuLayerCount, UpdateSourceTrigger=LostFocus}" HorizontalContentAlignment="Center" />
+                                            <TextBlock Text="Context" Style="{StaticResource LabelText}" Margin="10,0,5,0" />
+                                            <TextBox Width="52" Text="{Binding ContextSize, UpdateSourceTrigger=LostFocus}" HorizontalContentAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Button Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Margin="0,10,0,0" Padding="14,6" Command="{Binding SaveAndWarmupCommand}"
+                                            IsEnabled="{Binding IsBusy, Converter={StaticResource InvertBool}}">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Save &amp; Warmup Cache" /></StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 7: Appearance & Privacy -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Appearance" /></StackPanel>
+                            </TabItem.Header>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="54" />
+                                            <ColumnDefinition Width="18" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="54" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Answer text size" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Column="1" Minimum="11" Maximum="32" SmallChange="1" LargeChange="2" IsSnapToTickEnabled="True" TickFrequency="1" Value="{Binding QuickFontSize}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding QuickFontSize, StringFormat={}{0} pt}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                        <TextBlock Grid.Column="4" Text="Teleprompter speed" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                                        <Slider Grid.Column="5" Minimum="0.25" Maximum="4" SmallChange="0.25" LargeChange="0.5" IsSnapToTickEnabled="True" TickFrequency="0.25" Value="{Binding TeleprompterSpeed}"
+                                                IsEnabled="{Binding Teleprompter}" />
+                                        <TextBlock Grid.Column="6" Text="{Binding TeleprompterSpeed, StringFormat={}{0:0.00}x}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                                    </Grid>
+                                    <WrapPanel Margin="0,10,0,0">
+                                        <ToggleButton Style="{StaticResource SwitchToggle}" Content="Teleprompter (answer scrolls slowly)" IsChecked="{Binding Teleprompter}" Margin="0,0,14,6" />
+                                        <ToggleButton Style="{StaticResource SwitchToggle}" Content="Compact mode (QUICK answer only)" IsChecked="{Binding CompactMode}" Margin="0,0,14,6" />
+                                        <ToggleButton Style="{StaticResource SwitchToggle}" Content="Click-through (Ctrl+Shift+K)" IsChecked="{Binding IsClickThrough}" Margin="0,0,14,6" />
+                                        <ToggleButton Style="{StaticResource SwitchToggle}" Content="Hide from taskbar &amp; Alt+Tab" IsChecked="{Binding HideFromTaskbar}" Margin="0,0,14,6" />
+                                    </WrapPanel>
+                                    <TextBlock Text="Tip: place the window right under your webcam so you keep eye contact while reading." Style="{StaticResource HelpText}" Margin="0,4,0,0" />
+
+                                    <TextBlock Text="PRIVACY" Style="{StaticResource LabelText}" Margin="0,14,0,4" />
+                                    <ToggleButton Style="{StaticResource SwitchToggle}" IsChecked="{Binding EncryptSettings}"
+                                                  Content="Encrypt saved settings (your CV) for this Windows user" />
+                                    <TextBlock Text="Everything runs on this PC: no audio, CV or answers are sent anywhere." Style="{StaticResource HelpText}" Margin="0,6,0,0" />
+                                    <Button Style="{StaticResource HudButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="10,4" Command="{Binding OpenSettingsFolderCommand}">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE838;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Open settings folder" /></StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 8: About / credits -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE946;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="About" /></StackPanel>
+                            </TabItem.Header>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <Border Background="#F7F9F4" CornerRadius="10" Padding="16,10" HorizontalAlignment="Left">
+                                        <Image Source="{StaticResource BrandLogo}" Height="54" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+                                    <TextBlock Margin="0,12,0,0" FontSize="16" FontWeight="SemiBold">
+                                        <Run Text="WhisperCue" /><Run Text=" " /><Run Text="{Binding AppVersion, Mode=OneWay}" Foreground="{StaticResource MutedBrush}" FontWeight="Normal" FontSize="13" />
+                                        <Run Text="{Binding BuildFlavor, Mode=OneWay, StringFormat=' · {0}'}" Foreground="{StaticResource MutedBrush}" FontWeight="Normal" FontSize="13" />
+                                    </TextBlock>
+                                    <TextBlock Text="A product by HelaO2. Offline real-time interview and meeting copilot." Foreground="{StaticResource MutedBrush}" Margin="0,2,0,10" />
+                                    <WrapPanel>
+                                        <Button Style="{StaticResource AccentButton}" Padding="12,5" Command="{Binding OpenWebsiteCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="helao2.com" /></StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource HudButton}" Padding="12,5" Command="{Binding EmailSupportCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE715;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="support@helao2.com" /></StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource HudButton}" Padding="12,5" Command="{Binding CopyDiagnosticsCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Copy diagnostics" /></StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                    <Border Style="{StaticResource Card}" Background="{StaticResource InputBrush}" Margin="0,12,0,0" Padding="12,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Custom development &amp; freelancing" Style="{StaticResource SectionTitle}" />
+                                            <TextBlock Style="{StaticResource HelpText}" FontSize="11.5"
+                                                       Text="Need a custom version of WhisperCue, an AI assistant for your business, or a web, desktop or mobile app? HelaO2 builds software end to end: .NET, web, AI integrations and more." />
+                                            <Button Style="{StaticResource HudButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="12,5" Command="{Binding EmailDevelopmentCommand}">
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE724;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Discuss a project" /></StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock Text="CREDITS" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
+                                    <TextBlock Style="{StaticResource HelpText}"
+                                               Text="Speech recognition: OpenAI Whisper (MIT) via whisper.cpp and Whisper.net · Language model: Qwen2.5 by Alibaba Cloud via llama.cpp and LLamaSharp (see MODEL-LICENSES) · Audio: NAudio · MVVM: CommunityToolkit.Mvvm." />
+                                    <TextBlock Text="© 2026 HelaO2. All rights reserved." Style="{StaticResource HelpText}" Margin="0,6,0,0" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+                    </TabControl>
+                </Border>
+
+                <!-- ============ Transcript strip ============ -->
+                <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,0,0,8" Padding="12,8">
+                    <StackPanel>
+                        <DockPanel LastChildFill="False">
+                            <TextBlock Text="INTERVIEWER" Style="{StaticResource LabelText}" />
+                            <TextBlock Text="{Binding TranscriptSource, StringFormat=' · {0}'}" Style="{StaticResource LabelText}" MaxWidth="220" TextTrimming="CharacterEllipsis"
+                                       Visibility="{Binding TranscriptSource, Converter={StaticResource EmptyToCollapsed}}" />
+                            <Ellipse Width="7" Height="7" Margin="7,0,0,0" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}"
+                                     Visibility="{Binding IsSpeechActive, Converter={StaticResource BoolToVis}}" />
+                            <Border Style="{StaticResource Chip}" Visibility="{Binding QuestionTypeLabel, Converter={StaticResource EmptyToCollapsed}}">
+                                <TextBlock Text="{Binding QuestionTypeLabel}" FontSize="10" Foreground="{StaticResource InfoBrush}" />
+                            </Border>
+                            <Border Style="{StaticResource Chip}" Background="#1AFFB547" BorderBrush="#66FFB547" Visibility="{Binding AnswerBadge, Converter={StaticResource EmptyToCollapsed}}">
+                                <TextBlock Text="{Binding AnswerBadge}" FontSize="10" Foreground="{StaticResource WarnBrush}" />
+                            </Border>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding LatencyText}" Style="{StaticResource LabelText}" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding LiveTranscript}" TextWrapping="Wrap" FontSize="13.5" Margin="0,4,0,0" MaxHeight="60" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding PartialTranscript}" TextWrapping="Wrap" FontSize="12.5" FontStyle="Italic" Foreground="{StaticResource MutedBrush}"
+                                   Margin="0,2,0,0" MaxHeight="38" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding PartialTranscript, Converter={StaticResource EmptyToCollapsed}}" />
+                        <DockPanel Margin="0,6,0,0" Visibility="{Binding CompactMode, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Command="{Binding AskCommand}" Padding="12,4">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE724;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,5,0" /><TextBlock Text="Ask" /></StackPanel>
+                            </Button>
+                            <TextBox x:Name="AskBox" Text="{Binding ManualQuestion, UpdateSourceTrigger=PropertyChanged}" FontSize="12">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding AskCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- ============ Answer cards ============ -->
+                <Grid Grid.Row="4" x:Name="ResponseGrid">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="QuickColumn" Width="*" />
+                        <ColumnDefinition x:Name="GapColumn" Width="8" />
+                        <ColumnDefinition x:Name="DeepColumn" Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="QuickRow" Height="*" />
+                        <RowDefinition x:Name="GapRow" Height="0" />
+                        <RowDefinition x:Name="DeepRow" Height="0" />
+                    </Grid.RowDefinitions>
+
+                    <!-- QUICK -->
+                    <Border x:Name="QuickCard" Grid.Row="0" Grid.Column="0" BorderBrush="#4000E5A8">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                                <Style.Triggers>
+                                    <!-- Dim the old answer while the new one is being prepared -->
+                                    <DataTrigger Binding="{Binding StatusText}" Value="THINKING">
+                                        <DataTrigger.EnterActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0.55" Duration="0:0:0.25" />
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </DataTrigger.EnterActions>
+                                        <DataTrigger.ExitActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.2" />
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </DataTrigger.ExitActions>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+                                <TextBlock Text="QUICK SPOKEN ANSWER" Style="{StaticResource LabelText}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" />
+                                <TextBlock Text="  · say this now" Style="{StaticResource LabelText}" />
+                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="4,0,0,0" Padding="7,2" Command="{Binding CopyQuickCommand}">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="11" />
+                                </Button>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="4,0,0,0" Padding="7,2" Command="{Binding RegenerateCommand}">
+                                    <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="11" />
+                                </Button>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="4,0,0,0" Padding="7,2" Command="{Binding DislikeAnswerCommand}">
+                                    <TextBlock Text="&#xE8E0;" Style="{StaticResource Icon}" FontSize="11" />
+                                </Button>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="7,2" Command="{Binding LikeAnswerCommand}">
+                                    <TextBlock Text="&#xE8E1;" Style="{StaticResource Icon}" FontSize="11" Foreground="{StaticResource AccentBrush}" />
+                                </Button>
+                            </DockPanel>
+                            <TextBox x:Name="QuickBox" Text="{Binding QuickResponse, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"
+                                     BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto"
+                                     FontSize="{Binding QuickFontSize}" Padding="0" Foreground="{StaticResource TextBrush}" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- DEEP -->
+                    <Border x:Name="DeepCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource Card}">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+                                <TextBlock Text="DEEP TECHNICAL / CV PROOF" Style="{StaticResource LabelText}" Foreground="{StaticResource InfoBrush}" FontWeight="SemiBold" />
+                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="7,2" Command="{Binding CopyDeepCommand}">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="11" />
+                                </Button>
+                            </DockPanel>
+                            <Border DockPanel.Dock="Bottom" Background="#1AFFB547" BorderBrush="#66FFB547" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,6,0,0"
+                                    Visibility="{Binding UnsupportedClaims, Converter={StaticResource EmptyToCollapsed}}">
+                                <TextBlock Text="{Binding UnsupportedClaims}" Foreground="{StaticResource WarnBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                            </Border>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding DeepItems}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="14" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Ellipse Width="5" Height="5" Fill="{StaticResource InfoBrush}" VerticalAlignment="Top" Margin="0,7,0,0" HorizontalAlignment="Left" />
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="#C9D1DC"
+                                                               FontSize="{Binding DataContext.DeepFontSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                                                    <TextBlock Text="{Binding SourceText}" FontSize="10.5" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding SourceText, Converter={StaticResource EmptyToCollapsed}}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ============ Footer ============ -->
+                <DockPanel Grid.Row="5" Margin="0,8,14,0" LastChildFill="True">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Command="{Binding ShowAboutCommand}" Margin="10,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="A product of" FontSize="10.5" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <Image Source="{StaticResource BrandMark}" Width="13" Height="13" Margin="0,0,4,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                            <TextBlock Text="HelaO2" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding CaptureProtectionText}" Style="{StaticResource LabelText}" Margin="10,0,0,0" />
+                    <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                                <Setter Property="Text" Value="{Binding StatusDetail}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding StatusText}" Value="LISTENING">
-                                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding StatusText}" Value="LOADING MODELS">
-                                        <Setter Property="Foreground" Value="{StaticResource WarnBrush}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding StatusText}" Value="THINKING">
-                                        <Setter Property="Foreground" Value="{StaticResource PurpleBrush}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding StatusText}" Value="STREAMING">
-                                        <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding StatusText}" Value="WAITING">
-                                        <Setter Property="Foreground" Value="#4DD0E1" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding StatusText}" Value="ERROR">
-                                        <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                    <DataTrigger Binding="{Binding StatusDetail}" Value="">
+                                        <Setter Property="Text" Value="{Binding HotkeyText}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                </Border>
-
-                <!-- Live audio meter -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="THEM" Style="{StaticResource LabelText}" Margin="0,0,5,0" />
-                    <ProgressBar Style="{StaticResource LevelMeter}" Value="{Binding AudioLevel, Mode=OneWay}" Width="110" VerticalAlignment="Center" />
-                    <!-- Lights up while the microphone hears the user: "me" vs "them". -->
-                    <Border CornerRadius="8" Padding="7,1" Margin="10,0,0,0" BorderThickness="1"
-                            Visibility="{Binding DetectMyVoice, Converter={StaticResource BoolToVis}}">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="Transparent" />
-                                <Setter Property="BorderBrush" Value="#3A414C" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsUserSpeaking}" Value="True">
-                                        <Setter Property="Background" Value="#3300E5A8" />
-                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock Text="🎙 YOU" FontFamily="{StaticResource MonoFont}" FontSize="10.5">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsUserSpeaking}" Value="True">
-                                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Border>
-                </StackPanel>
-
-                <!-- Window controls -->
-                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ToggleButton Style="{StaticResource SwitchToggle}" Content="Invisible" IsChecked="{Binding IsInvisible}" />
-                    <ToggleButton Style="{StaticResource SwitchToggle}" Content="Top" IsChecked="{Binding IsTopmost}" />
-                    <TextBlock Text="◐" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0" />
-                    <Slider Width="70" Minimum="0.4" Maximum="1" SmallChange="0.05" LargeChange="0.1" Value="{Binding WindowOpacity}" />
-                    <TextBlock Text="{Binding WindowOpacity, Converter={StaticResource Percent}}" Style="{StaticResource LabelText}" Width="32" Margin="5,0,4,0" />
-                    <Button Style="{StaticResource IconButton}" Content="—" Click="Minimize_Click" />
-                    <Button Style="{StaticResource CloseButton}" Content="✕" Click="Close_Click" />
-                </StackPanel>
+                </DockPanel>
             </Grid>
+        </Border>
 
-            <!-- ================= Action bar ================= -->
-            <WrapPanel Grid.Row="1" Margin="0,0,0,8">
-                <Button Command="{Binding ToggleListeningCommand}" Content="{Binding ListenButtonText}" Padding="14,6">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsListening}" Value="True">
-                                    <Setter Property="Background" Value="{StaticResource DangerBrush}" />
-                                    <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
-                                    <Setter Property="Foreground" Value="White" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Style="{StaticResource HudButton}" Command="{Binding TriggerNowCommand}" Content="⚡ Trigger Now" Padding="12,6" />
-                <Button Style="{StaticResource HudButton}" Command="{Binding ClearCommand}" Content="Clear" Padding="12,6" />
-                <ToggleButton Style="{StaticResource HudToggleButton}" IsChecked="{Binding IsSetupOpen}" Content="⚙ Setup (CV &amp; JD)" Padding="12,6" />
-                <ToggleButton Style="{StaticResource SwitchToggle}" Content="Auto-answer" IsChecked="{Binding AutoAnswer}" Margin="6,0,10,0" />
-                <ToggleButton Style="{StaticResource SwitchToggle}" Content="Smart filter" IsChecked="{Binding SmartFilter}" />
-            </WrapPanel>
-
-            <!-- ================= Setup drawer ================= -->
-            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,0,0,8"
-                    Visibility="{Binding IsSetupOpen, Converter={StaticResource BoolToVis}}">
-                <ScrollViewer x:Name="SetupScroll" MaxHeight="400" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <!-- CV + JD -->
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <DockPanel>
-                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4" LastChildFill="False">
-                                    <TextBlock Text="MY CV" Style="{StaticResource LabelText}" />
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,2" FontSize="11"
-                                            Content="Load .txt/.md/.docx" Command="{Binding LoadCvFileCommand}" />
-                                </DockPanel>
-                                <TextBox Text="{Binding CvText, UpdateSourceTrigger=PropertyChanged, Delay=400}" Height="150" AcceptsReturn="True" AcceptsTab="True"
-                                         TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5" />
-                            </DockPanel>
-                            <DockPanel Grid.Column="2">
-                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4" LastChildFill="False">
-                                    <TextBlock Text="JOB DESCRIPTION" Style="{StaticResource LabelText}" />
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,2" FontSize="11"
-                                            Content="Load file" Command="{Binding LoadJdFileCommand}" />
-                                </DockPanel>
-                                <TextBox Text="{Binding JobDescriptionText, UpdateSourceTrigger=PropertyChanged, Delay=400}" Height="150" AcceptsReturn="True" AcceptsTab="True"
-                                         TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontSize="11.5" />
-                            </DockPanel>
-                        </Grid>
-
-                        <TextBlock Text="EXTRA NOTES (name, tone, notice period, salary range, things to emphasise)" Style="{StaticResource LabelText}" Margin="0,10,0,4" />
-                        <TextBox Text="{Binding ExtraNotes, UpdateSourceTrigger=PropertyChanged, Delay=400}" Height="44" AcceptsReturn="True" TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto" FontSize="11.5" />
-
-                        <!-- Audio -->
-                        <TextBlock Text="AUDIO TO LISTEN TO (keep &quot;All output devices&quot; to hear Teams and a browser Meet/Zoom at the same time)" Style="{StaticResource LabelText}" Margin="0,12,0,4" TextWrapping="Wrap" />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="↻" Command="{Binding RefreshDevicesCommand}" />
-                            <ComboBox ItemsSource="{Binding AudioDevices}" SelectedItem="{Binding SelectedAudioDevice}" DisplayMemberPath="Name" />
-                        </DockPanel>
-
-                        <!-- Me vs them -->
-                        <TextBlock Text="MY MICROPHONE (only to know WHEN you speak; never recorded or transcribed)" Style="{StaticResource LabelText}" Margin="0,12,0,4" TextWrapping="Wrap" />
-                        <DockPanel>
-                            <ToggleButton DockPanel.Dock="Left" Style="{StaticResource SwitchToggle}" Content="Detect my voice" IsChecked="{Binding DetectMyVoice}" />
-                            <ComboBox ItemsSource="{Binding MicDevices}" SelectedItem="{Binding SelectedMicDevice}" DisplayMemberPath="Name"
-                                      IsEnabled="{Binding DetectMyVoice}" />
-                        </DockPanel>
-                        <Grid Margin="0,6,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="54" />
-                                <ColumnDefinition Width="18" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="54" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="28" />
-                            </Grid.RowDefinitions>
-                            <TextBlock Grid.Column="0" Text="Mic sensitivity" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Column="1" Minimum="0.005" Maximum="0.08" SmallChange="0.001" LargeChange="0.005" Value="{Binding MicThreshold}" IsEnabled="{Binding DetectMyVoice}" />
-                            <TextBlock Grid.Column="2" Text="{Binding MicThreshold, StringFormat={}{0:0.000}}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-                            <TextBlock Grid.Column="4" Text="Extra wait" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Column="5" Minimum="500" Maximum="3000" SmallChange="100" LargeChange="250" IsSnapToTickEnabled="True" TickFrequency="100"
-                                    Value="{Binding ExtraWaitMs}" IsEnabled="{Binding WaitForCompleteQuestions}" />
-                            <TextBlock Grid.Column="6" Text="{Binding ExtraWaitMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-                            <ToggleButton Grid.Row="1" Grid.ColumnSpan="7" Style="{StaticResource SwitchToggle}" IsChecked="{Binding WaitForCompleteQuestions}"
-                                          Content="Wait when a question sounds unfinished (&quot;Tell me about a time when you…&quot;) instead of answering half of it" />
-                        </Grid>
-
-                        <!-- Models -->
-                        <TextBlock Text="MODEL PROFILE (speed vs accuracy)" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
-                        <ComboBox ItemsSource="{Binding ModelProfiles}" SelectedItem="{Binding SelectedModelProfile}" DisplayMemberPath="Name" />
-                        <TextBlock Text="{Binding SelectedModelProfile.Description}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
-                        <TextBlock Text="WHISPER MODEL (.bin)" Style="{StaticResource LabelText}" Margin="0,10,0,4" />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="Browse…" Command="{Binding BrowseWhisperModelCommand}" />
-                            <TextBox Text="{Binding WhisperModelPath, UpdateSourceTrigger=LostFocus}" FontFamily="{StaticResource MonoFont}" FontSize="11" />
-                        </DockPanel>
-                        <TextBlock Text="LLM MODEL (.gguf)" Style="{StaticResource LabelText}" Margin="0,8,0,4" />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="Browse…" Command="{Binding BrowseLlmModelCommand}" />
-                            <TextBox Text="{Binding LlmModelPath, UpdateSourceTrigger=LostFocus}" FontFamily="{StaticResource MonoFont}" FontSize="11" />
-                        </DockPanel>
-
-                        <!-- Tuning -->
-                        <Grid Margin="0,12,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="54" />
-                                <ColumnDefinition Width="18" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="54" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="28" />
-                            </Grid.RowDefinitions>
-
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Silence threshold" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Row="0" Grid.Column="1" Minimum="0.002" Maximum="0.08" SmallChange="0.001" LargeChange="0.005" Value="{Binding SilenceThreshold}" />
-                            <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding SilenceThreshold, StringFormat={}{0:0.000}}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-
-                            <TextBlock Grid.Row="0" Grid.Column="4" Text="Pause trigger" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Row="0" Grid.Column="5" Minimum="500" Maximum="2500" SmallChange="50" LargeChange="100" IsSnapToTickEnabled="True" TickFrequency="50" Value="{Binding PauseTriggerMs}" />
-                            <TextBlock Grid.Row="0" Grid.Column="6" Text="{Binding PauseTriggerMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Max tokens" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Row="1" Grid.Column="1" Minimum="96" Maximum="600" SmallChange="8" LargeChange="40" IsSnapToTickEnabled="True" TickFrequency="8" Value="{Binding MaxTokens}" />
-                            <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding MaxTokens}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-
-                            <TextBlock Grid.Row="1" Grid.Column="4" Text="Min speech" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Row="1" Grid.Column="5" Minimum="300" Maximum="2500" SmallChange="50" LargeChange="100" IsSnapToTickEnabled="True" TickFrequency="50" Value="{Binding MinSpeechMs}" />
-                            <TextBlock Grid.Row="1" Grid.Column="6" Text="{Binding MinSpeechMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Temperature" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1" IsSnapToTickEnabled="True" TickFrequency="0.05" Value="{Binding Temperature}" />
-                            <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding Temperature, StringFormat={}{0:0.00}}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-
-                            <TextBlock Grid.Row="2" Grid.Column="4" Text="History turns" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <Slider Grid.Row="2" Grid.Column="5" Minimum="0" Maximum="6" IsSnapToTickEnabled="True" TickFrequency="1" Value="{Binding HistoryTurns}" />
-                            <TextBlock Grid.Row="2" Grid.Column="6" Text="{Binding HistoryTurns}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
-
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="CPU threads" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBox Width="44" Text="{Binding CpuThreads, UpdateSourceTrigger=LostFocus}" HorizontalContentAlignment="Center" />
-                                <TextBlock Text="GPU layers" Style="{StaticResource LabelText}" Margin="12,0,6,0" />
-                                <TextBox Width="44" Text="{Binding GpuLayerCount, UpdateSourceTrigger=LostFocus}" HorizontalContentAlignment="Center" />
-                            </StackPanel>
-
-                            <TextBlock Grid.Row="3" Grid.Column="4" Text="Context size" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
-                            <StackPanel Grid.Row="3" Grid.Column="5" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBox Width="60" Text="{Binding ContextSize, UpdateSourceTrigger=LostFocus}" HorizontalContentAlignment="Center" />
-                                <ToggleButton Style="{StaticResource SwitchToggle}" Content="Live partial transcript" IsChecked="{Binding LivePartials}" Margin="12,0,0,0" />
-                            </StackPanel>
-                        </Grid>
-
-                        <WrapPanel Margin="0,12,0,0">
-                            <ToggleButton Style="{StaticResource SwitchToggle}" Content="Hide from taskbar &amp; Alt+Tab" IsChecked="{Binding HideFromTaskbar}" />
-                            <Button Style="{StaticResource HudButton}" Content="Open settings folder" Command="{Binding OpenSettingsFolderCommand}" Padding="10,4" FontSize="11" />
-                        </WrapPanel>
-
-                        <DockPanel Margin="0,12,0,0" LastChildFill="True">
-                            <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Margin="0" Padding="14,6"
-                                    Content="Save &amp; Warmup Cache" Command="{Binding SaveAndWarmupCommand}" IsEnabled="{Binding IsBusy, Converter={StaticResource InvertBool}}" />
-                            <TextBlock Text="Warm-up loads both models and pre-computes your CV + JD so each answer starts in well under a second."
-                                       Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0" />
-                        </DockPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-
-            <!-- ================= Transcript strip ================= -->
-            <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,0,0,8" Padding="12,8">
-                <StackPanel>
-                    <DockPanel LastChildFill="False">
-                        <TextBlock Text="INTERVIEWER" Style="{StaticResource LabelText}" />
-                        <TextBlock Text="{Binding TranscriptSource, StringFormat=' · {0}'}" Style="{StaticResource LabelText}" MaxWidth="260" TextTrimming="CharacterEllipsis"
-                                   Visibility="{Binding TranscriptSource, Converter={StaticResource EmptyToCollapsed}}" />
-                        <Ellipse Width="7" Height="7" Margin="7,0,0,0" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}"
-                                 Visibility="{Binding IsSpeechActive, Converter={StaticResource BoolToVis}}" />
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding LatencyText}" Style="{StaticResource LabelText}" />
-                    </DockPanel>
-                    <TextBlock Text="{Binding LiveTranscript}" TextWrapping="Wrap" FontSize="13.5" Margin="0,4,0,0" MaxHeight="64"
-                               TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding PartialTranscript}" TextWrapping="Wrap" FontSize="12.5" FontStyle="Italic" Foreground="{StaticResource MutedBrush}"
-                               Margin="0,2,0,0" MaxHeight="40" TextTrimming="CharacterEllipsis"
-                               Visibility="{Binding PartialTranscript, Converter={StaticResource EmptyToCollapsed}}" />
-                    <DockPanel Margin="0,6,0,0">
-                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="Ask" Command="{Binding AskCommand}" Padding="14,4" />
-                        <TextBox x:Name="AskBox" Text="{Binding ManualQuestion, UpdateSourceTrigger=PropertyChanged}" FontSize="12">
-                            <TextBox.InputBindings>
-                                <KeyBinding Key="Enter" Command="{Binding AskCommand}" />
-                            </TextBox.InputBindings>
-                        </TextBox>
-                    </DockPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- ================= Dual response cards ================= -->
-            <Grid Grid.Row="4" x:Name="ResponseGrid">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="QuickColumn" Width="*" />
-                    <ColumnDefinition x:Name="GapColumn" Width="8" />
-                    <ColumnDefinition x:Name="DeepColumn" Width="*" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition x:Name="QuickRow" Height="*" />
-                    <RowDefinition x:Name="GapRow" Height="0" />
-                    <RowDefinition x:Name="DeepRow" Height="0" />
-                </Grid.RowDefinitions>
-
-                <!-- Card 1: QUICK -->
-                <Border x:Name="QuickCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource Card}" BorderBrush="#4000E5A8">
-                    <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
-                            <TextBlock Text="QUICK SPOKEN ANSWER" Style="{StaticResource LabelText}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" />
-                            <TextBlock Text="  · say this now" Style="{StaticResource LabelText}" />
-                            <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,2" FontSize="11" Content="Copy" Command="{Binding CopyQuickCommand}" />
-                        </DockPanel>
-                        <TextBox Text="{Binding QuickResponse, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"
-                                 BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto"
-                                 FontSize="16" Padding="0" Foreground="{StaticResource TextBrush}" />
-                    </DockPanel>
+        <!-- ===================================== Splash ===================================== -->
+        <Border x:Name="Splash" CornerRadius="12" Background="#F5121417" Visibility="Collapsed" IsHitTestVisible="False">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Border Background="#F7F9F4" CornerRadius="14" Padding="22,14" HorizontalAlignment="Center">
+                    <Image Source="{StaticResource BrandLogo}" Height="64" RenderOptions.BitmapScalingMode="HighQuality" />
                 </Border>
-
-                <!-- Card 2: DEEP -->
-                <Border x:Name="DeepCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource Card}">
-                    <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
-                            <TextBlock Text="DEEP TECHNICAL / CV PROOF" Style="{StaticResource LabelText}" Foreground="{StaticResource InfoBrush}" FontWeight="SemiBold" />
-                            <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="8,2" FontSize="11" Content="Copy" Command="{Binding CopyDeepCommand}" />
-                        </DockPanel>
-                        <Border DockPanel.Dock="Bottom" Background="#1AFFB547" BorderBrush="#66FFB547" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,6,0,0"
-                                Visibility="{Binding UnsupportedClaims, Converter={StaticResource EmptyToCollapsed}}">
-                            <TextBlock Text="{Binding UnsupportedClaims}" Foreground="{StaticResource WarnBrush}" FontSize="11.5" TextWrapping="Wrap" />
-                        </Border>
-                        <TextBox Text="{Binding DeepResponse, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"
-                                 BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto"
-                                 FontSize="13.5" Padding="0" Foreground="#C9D1DC" />
-                    </DockPanel>
-                </Border>
-            </Grid>
-
-            <!-- ================= Footer ================= -->
-            <DockPanel Grid.Row="5" Margin="0,8,14,0" LastChildFill="True">
-                <TextBlock DockPanel.Dock="Right" Text="{Binding CaptureProtectionText}" Style="{StaticResource LabelText}" Margin="10,0,0,0" />
-                <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Text" Value="{Binding StatusDetail}" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding StatusDetail}" Value="">
-                                    <Setter Property="Text" Value="{Binding HotkeyText}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </DockPanel>
-        </Grid>
-    </Border>
+                <TextBlock Text="WhisperCue" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,16,0,0" />
+                <TextBlock Text="Offline interview &amp; meeting copilot" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                <TextBlock Text="A product by HelaO2  ·  helao2.com" Foreground="{StaticResource AccentBrush}" FontSize="11.5" HorizontalAlignment="Center" Margin="0,14,0,0" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </Window>

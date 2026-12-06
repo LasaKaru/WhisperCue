@@ -12,8 +12,14 @@
     <RootNamespace>HelaO2WhisperCue</RootNamespace>
     <AssemblyName>HelaO2WhisperCue</AssemblyName>
     <AssemblyTitle>HelaO2 WhisperCue</AssemblyTitle>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Company>HelaO2</Company>
+    <Product>WhisperCue by HelaO2</Product>
+    <Copyright>© HelaO2. All rights reserved.</Copyright>
+    <Description>Offline real-time interview and meeting copilot</Description>
+    <InformationalVersion>1.1.0</InformationalVersion>
     <!-- Lets the project also restore/build on non-Windows CI machines. Harmless on Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <TieredPGO>true</TieredPGO>
@@ -32,6 +38,9 @@
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.26.0" />
     <!-- MVVM source generators -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <!-- Encrypting settings (DPAPI) and the practice-mode voice -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="System.Speech" Version="8.0.0" />
   </ItemGroup>
 
   <!--
@@ -53,6 +62,11 @@
   <ItemGroup Condition="'$(Gpu)' == 'Cuda'">
     <PackageReference Include="LLamaSharp.Backend.Cuda12.Windows" Version="0.26.0" />
     <PackageReference Include="Whisper.net.Runtime.Cuda.Windows" Version="1.9.1" />
+  </ItemGroup>
+
+  <!-- Branding images compiled into the exe -->
+  <ItemGroup>
+    <Resource Include="Assets\helao2-logo.png;Assets\helao2-mark.png;Assets\app.ico" />
   </ItemGroup>
 
   <!-- Copy downloaded model files (Models\*.bin, Models\*.gguf) next to the exe. -->

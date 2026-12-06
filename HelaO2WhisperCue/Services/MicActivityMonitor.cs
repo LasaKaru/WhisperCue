@@ -16,8 +16,9 @@ public interface IUserVoiceActivity
 }
 
 /// <summary>
-/// Watches the user's microphone to know WHEN the user is speaking. Nothing is recorded or transcribed: only a
-/// voice-activity timeline is kept (last two minutes). Shared-mode capture, so Teams/Meet keep using the mic.
+/// Watches the user's microphone to know WHEN the user is speaking. During interviews nothing is recorded or
+/// transcribed: only a voice-activity timeline is kept (last two minutes). Practice mode alone records an answer,
+/// on request, to give feedback on it. Shared-mode capture, so Teams/Meet keep using the mic.
 ///
 /// Used to tell "me" from "them": the interviewer is what the speakers play (loopback), the user is the mic.
 /// </summary>
@@ -52,6 +53,9 @@ public sealed class MicActivityMonitor : IUserVoiceActivity, IDisposable
     private const int CallLevelHoldMs = 250;
     private float _callLevel;
     private long _callLevelTick;
+
+    private List<float>? _recording;
+    private int _recordingRate;
 
     public event Action<bool>? SpeakingChanged;
     public event Action<float>? LevelChanged;
@@ -185,6 +189,48 @@ public sealed class MicActivityMonitor : IUserVoiceActivity, IDisposable
         ProcessSamples(mono, format.SampleRate);
     }
 
+    public bool IsRecording
+    {
+        get { lock (_sync) return _recording is not null; }
+    }
+
+    /// <summary>Practice mode only: start keeping the microphone audio.</summary>
+    public void StartRecording()
+    {
+        lock (_sync)
+        {
+            _recording = new List<float>(48000 * 60);
+            _recordingRate = 0;
+        }
+    }
+
+    /// <summary>Stop recording and return the audio as 16 kHz mono (what Whisper needs).</summary>
+    public float[] StopRecording()
+    {
+        List<float>? recorded;
+        int rate;
+        lock (_sync)
+        {
+            recorded = _recording;
+            rate = _recordingRate;
+            _recording = null;
+        }
+        if (recorded is null || recorded.Count == 0 || rate <= 0) return Array.Empty<float>();
+        if (rate == AudioCaptureService.TargetSampleRate) return recorded.ToArray();
+
+        var resampler = new NAudio.Dsp.WdlResampler();
+        resampler.SetMode(true, 2, false);
+        resampler.SetFilterParms();
+        resampler.SetFeedMode(true);
+        resampler.SetRates(rate, AudioCaptureService.TargetSampleRate);
+        var input = recorded.ToArray();
+        int inNeeded = resampler.ResamplePrepare(input.Length, 1, out float[] inBuffer, out int inOffset);
+        Array.Copy(input, 0, inBuffer, inOffset, Math.Min(input.Length, inNeeded));
+        var output = new float[(int)((long)input.Length * AudioCaptureService.TargetSampleRate / rate) + 256];
+        int produced = resampler.ResampleOut(output, 0, Math.Min(input.Length, inNeeded), output.Length, 1);
+        return output.AsSpan(0, produced).ToArray();
+    }
+
     /// <summary>Feed mono samples (public so recorded audio can be fed in tests).</summary>
     public void ProcessSamples(ReadOnlySpan<float> mono, int sampleRate)
     {
@@ -192,6 +238,12 @@ public sealed class MicActivityMonitor : IUserVoiceActivity, IDisposable
         float lastRms = 0;
         lock (_sync)
         {
+            if (_recording is not null)
+            {
+                _recordingRate = sampleRate;
+                foreach (float v in mono) _recording.Add(v);
+            }
+
             if (_frameRate != sampleRate || _frame.Length == 0)
             {
                 _frameRate = sampleRate;

@@ -33,6 +33,8 @@ public sealed class WindowStealthHelper : IDisposable
     private const int GWL_EXSTYLE = -20;
     private const long WS_EX_TOOLWINDOW = 0x00000080L;
     private const long WS_EX_APPWINDOW = 0x00040000L;
+    private const long WS_EX_TRANSPARENT = 0x00000020L;
+    private const long WS_EX_LAYERED = 0x00080000L;
 
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
@@ -119,6 +121,18 @@ public sealed class WindowStealthHelper : IDisposable
         ex = hide ? (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW : (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW;
         SetWindowLongPtr(_hwnd, GWL_EXSTYLE, new IntPtr(ex));
         SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
+    /// <summary>
+    /// Let mouse clicks pass through the window to whatever is underneath (the meeting app), so the overlay can't
+    /// be clicked by accident. Hotkeys keep working, which is how the user turns it off again.
+    /// </summary>
+    public void SetClickThrough(bool enabled)
+    {
+        EnsureAttached();
+        long ex = GetWindowLongPtr(_hwnd, GWL_EXSTYLE).ToInt64();
+        ex = enabled ? ex | WS_EX_TRANSPARENT | WS_EX_LAYERED : ex & ~WS_EX_TRANSPARENT;
+        SetWindowLongPtr(_hwnd, GWL_EXSTYLE, new IntPtr(ex));
     }
 
     /// <summary>Register a system-wide hotkey. Returns false if another app already owns the combination.</summary>

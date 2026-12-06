@@ -27,11 +27,22 @@ public partial class App : Application
             if (args.ExceptionObject is Exception ex) LogException(ex);
         };
 
-        var settings = AppSettings.Load();
+        // --screenshot <folder>: render demo screens (no user data) for the docs and the Windows CI check.
+        int shotArg = Array.IndexOf(e.Args, "--screenshot");
+        string? screenshotDir = shotArg >= 0 && shotArg + 1 < e.Args.Length ? e.Args[shotArg + 1] : null;
+
+        var settings = screenshotDir is null ? AppSettings.Load() : CreateDemoSettings();
         var viewModel = new MainViewModel(settings);
-        var window = new MainWindow(viewModel, settings);
+        var window = new MainWindow(viewModel, settings) { ScreenshotDirectory = screenshotDir };
         MainWindow = window;
         window.Show();
+    }
+
+    private static AppSettings CreateDemoSettings()
+    {
+        var settings = new AppSettings { InvisibleMode = false, Opacity = 1, WindowWidth = 900, WindowHeight = 700, ShowSplash = true };
+        settings.Normalize();
+        return settings;
     }
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
