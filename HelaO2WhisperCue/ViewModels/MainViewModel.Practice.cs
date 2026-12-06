@@ -105,8 +105,9 @@ public sealed partial class MainViewModel
                 "Reply in exactly this form:\n" +
                 "Score: <1-10>/10\n" +
                 "Good: <one sentence on what worked>\n" +
-                "Improve: <two short, specific tips: a real example from my CV, a result or number, fewer filler words, the job's keywords>\n" +
-                "Stronger answer: <2-3 sentences I could say instead, using only facts from my CV>",
+                "Improve: <two short, specific tips: a real example from my CV, a result, fewer filler words, the job's keywords>\n" +
+                "Stronger answer: <2-3 sentences I could say instead, using only facts from my CV>\n\n" +
+                "Never invent numbers, percentages or results. If a number would help but my CV has none, write [your number] so I fill in a real one.",
                 320, 0.3f, ct, piece => Ui(() => PracticeFeedback += piece));
             PracticeStatus = "Done. Press Next question to continue.";
         }
