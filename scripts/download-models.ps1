@@ -17,16 +17,26 @@
   .\scripts\download-models.ps1
   .\scripts\download-models.ps1 -Profile Accurate
   .\scripts\download-models.ps1 -Profile All -Destination .\publish\Models
+  (inside the downloaded app folder it saves to .\Models next to HelaO2WhisperCue.exe automatically)
 #>
 param(
     [ValidateSet('Fast', 'Accurate', 'Fastest', 'Best', 'All')]
     [string]$Profile = 'Fast',
-    [string]$Destination = (Join-Path $PSScriptRoot '..\HelaO2WhisperCue\Models'),
+    [string]$Destination = '',
     [switch]$HuggingFaceOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+# Next to the exe when run from the downloaded app folder; otherwise the source tree's Models folder.
+if (-not $Destination) {
+    if (Test-Path (Join-Path $PSScriptRoot 'HelaO2WhisperCue.exe')) {
+        $Destination = Join-Path $PSScriptRoot 'Models'
+    } else {
+        $Destination = Join-Path $PSScriptRoot '..\HelaO2WhisperCue\Models'
+    }
+}
 $release = 'https://github.com/lasakaru/whispercue/releases/download/models-v1'
 
 $catalog = @{
