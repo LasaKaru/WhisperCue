@@ -227,6 +227,9 @@ public sealed partial class MainViewModel
         StatusDetail = "New profile (your CV was copied). Paste the new job description.";
     }
 
+    // Setting the backing field on purpose: switching through the property would store the deleted or renamed
+    // profile's fields back into it.
+#pragma warning disable MVVMTK0034
     [RelayCommand]
     private void DeleteProfile()
     {
@@ -253,4 +256,5 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(SelectedProfile));
         SaveSettings();
     }
+#pragma warning restore MVVMTK0034
 }

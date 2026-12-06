@@ -18,6 +18,8 @@ public sealed class AppSettings
     {
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+        // WindowLeft/Top are NaN until the window has been moved once; plain JSON can't hold NaN.
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
     };
 
     // ----- Content: one profile per job application -----
