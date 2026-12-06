@@ -27,7 +27,7 @@ Meet/Teams audio ─► WASAPI loopback ─► 16 kHz mono ─► voice detector
 
 | | Feature |
 |---|---|
-| 🎯 | **Fact cards**: your CV is split into one card per job, project and section. Facts stay under their company, and the most relevant card is placed next to each question. Tested with a real CV, this stopped the model inventing things like "in my experience at HDFC Bank". Each DEEP bullet shows **"↳ from: …"** so you can check it at a glance. |
+| 🎯 | **Fact cards**: your CV is split into one card per job, project and section. Facts stay under their company, and the most relevant card is placed next to each question. Tested with a real CV, this stopped the model claiming experience at the very employer it was interviewing for. Each DEEP bullet shows **"↳ from: …"** so you can check it at a glance. |
 | ⭐ | **Story bank**: save your best STAR stories with tags. A matching question is answered with your story. |
 | 🏷 | **Question types**: intro, behavioural (STAR), technical, motivation, strengths, salary, and "do you have questions for us?", each answered in the right shape. |
 | ⚡ | **Prep pack**: generates the 10 most likely questions with ready answers before the call. When one is asked, the answer appears instantly. Export a Markdown prep report. |

@@ -39,7 +39,7 @@ public sealed class AppSettings
     public string AnswerTone { get; set; } = "Professional";
     /// <summary>
     /// Repeat the most relevant CV card next to each question. Measured with a real CV: without it the 3B model
-    /// invented employers and tools ("at HDFC Bank", "NUnit at three companies"); with it answers stayed grounded.
+    /// claimed experience at the hiring employer and invented tools at three companies; with it answers stayed grounded.
     /// Costs ~1-2 s more before the first word on a 4-core CPU, much less on a GPU.
     /// </summary>
     public bool UseFactCards { get; set; } = true;
