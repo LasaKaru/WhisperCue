@@ -32,7 +32,8 @@ public sealed partial class MainViewModel
             (Azure Service Bus or Kafka), SQL performance tuning, Terraform and CI/CD. Nice to have: Kafka, OpenTelemetry.
             """;
         ExtraNotes = "Name: Jane. Notice period one month.";
-        ProfileName = SelectedProfile.Name = "Acme → FinTech (demo)";
+        ProfileName = "Acme → FinTech (demo)";
+        RenameProfile();
 
         Stories.Clear();
         Stories.Add(new Story

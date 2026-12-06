@@ -497,7 +497,8 @@
                 </Setter>
             </Style>
             <Style TargetType="TabItem">
-                <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                <!-- Content inherits TabItem.Foreground, so colour only the header presenter. -->
+                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -505,17 +506,17 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="TabItem">
                             <Border x:Name="Bd" CornerRadius="7" Padding="9,4" Margin="0,0,4,4" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
-                                <ContentPresenter ContentSource="Header" />
+                                <ContentPresenter x:Name="Hdr" ContentSource="Header" TextElement.Foreground="{StaticResource MutedBrush}" />
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
-                                    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                                    <Setter TargetName="Hdr" Property="TextElement.Foreground" Value="{StaticResource TextBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsSelected" Value="True">
                                     <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentDimBrush}" />
                                     <Setter TargetName="Bd" Property="BorderBrush" Value="#6600E5A8" />
-                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                    <Setter TargetName="Hdr" Property="TextElement.Foreground" Value="{StaticResource AccentBrush}" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

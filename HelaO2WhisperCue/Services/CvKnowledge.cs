@@ -6,7 +6,7 @@ namespace HelaO2WhisperCue.Services;
 /// <summary>One job, project or CV section, with the facts that belong to it.</summary>
 public sealed record FactCard(string Title, IReadOnlyList<string> Lines)
 {
-    public string Summary => Lines.Count == 0 ? Title : $"{Title} ({Lines.Count} facts)";
+    public string Summary => Lines.Count == 0 ? Title : $"{Title} ({Lines.Count} {(Lines.Count == 1 ? "fact" : "facts")})";
     public override string ToString() => Summary;
 }
 

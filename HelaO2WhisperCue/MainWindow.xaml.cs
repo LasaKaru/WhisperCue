@@ -321,6 +321,7 @@ public partial class MainWindow : Window
             await Task.Delay(1400);
 
             _vm.LoadDemoContent();
+            _vm.IsSetupOpen = false;
             await Task.Delay(600);
             Save("02-main.png");
 
