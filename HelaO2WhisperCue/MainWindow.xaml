@@ -390,12 +390,12 @@
                                     <TextBlock Text="TAGS (comma-separated topics it answers)" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
                                     <TextBox Text="{Binding SelectedStory.Tags, UpdateSourceTrigger=PropertyChanged}" />
                                     <TextBlock Text="SITUATION / TASK" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
-                                    <TextBox Text="{Binding SelectedStory.Situation, UpdateSourceTrigger=PropertyChanged}" Height="40" TextWrapping="Wrap" AcceptsReturn="True" />
-                                    <TextBox Text="{Binding SelectedStory.Task, UpdateSourceTrigger=PropertyChanged}" Height="30" TextWrapping="Wrap" AcceptsReturn="True" Margin="0,4,0,0" />
+                                    <TextBox Text="{Binding SelectedStory.Situation, UpdateSourceTrigger=PropertyChanged}" Height="48" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" AcceptsReturn="True" />
+                                    <TextBox Text="{Binding SelectedStory.Task, UpdateSourceTrigger=PropertyChanged}" Height="36" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" AcceptsReturn="True" Margin="0,4,0,0" />
                                     <TextBlock Text="ACTION (what I did)" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
-                                    <TextBox Text="{Binding SelectedStory.Action, UpdateSourceTrigger=PropertyChanged}" Height="40" TextWrapping="Wrap" AcceptsReturn="True" />
+                                    <TextBox Text="{Binding SelectedStory.Action, UpdateSourceTrigger=PropertyChanged}" Height="48" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" AcceptsReturn="True" />
                                     <TextBlock Text="RESULT (numbers if you have them)" Style="{StaticResource LabelText}" Margin="0,6,0,3" />
-                                    <TextBox Text="{Binding SelectedStory.Result, UpdateSourceTrigger=PropertyChanged}" Height="30" TextWrapping="Wrap" AcceptsReturn="True" />
+                                    <TextBox Text="{Binding SelectedStory.Result, UpdateSourceTrigger=PropertyChanged}" Height="36" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" AcceptsReturn="True" />
                                     <Button Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Margin="0,8,0,0" Padding="12,5" Command="{Binding SaveStoriesCommand}">
                                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Save stories" /></StackPanel>
                                     </Button>

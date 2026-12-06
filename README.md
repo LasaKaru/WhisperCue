@@ -23,6 +23,14 @@ Meet/Teams audio ─► WASAPI loopback ─► 16 kHz mono ─► voice detector
                                                WPF overlay: two cards fill word by word
 ```
 
+<p align="center"><img src="docs/screenshots/02-main.png" alt="WhisperCue answering a behavioural question" width="720"></p>
+
+<sub>Real screenshots of the app, rendered on Windows by the CI build with fictional demo data.</sub>
+
+| Prep pack | Practice mode | About / support |
+|---|---|---|
+| <img src="docs/screenshots/05-setup-prep.png" width="280"> | <img src="docs/screenshots/06-setup-practice.png" width="280"> | <img src="docs/screenshots/11-setup-about.png" width="280"> |
+
 ## What's in version 1.1
 
 | | Feature |
