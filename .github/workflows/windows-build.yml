@@ -68,6 +68,48 @@ jobs:
           Get-ChildItem screenshots
           if (Test-Path screenshots\screenshot-error.txt) { Get-Content screenshots\screenshot-error.txt; throw "screenshot run failed" }
 
+      # End-to-end self-test on real Windows: native Whisper + llama DLLs, the Fast models, the warm cache on disk
+      # and DPAPI. Runs after the zip and installer are made, so the models are not bundled into them.
+      - name: Cache Fast models
+        if: matrix.gpu == 'Cpu'
+        uses: actions/cache@v4
+        with:
+          path: ci-models
+          key: fast-models-${{ hashFiles('scripts/models.sha256') }}
+
+      - name: Self-test (speech to text + answer on a recorded question)
+        if: matrix.gpu == 'Cpu'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-models | Out-Null
+          $models = @{
+            'ggml-base.en.bin' = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin'
+            'qwen2.5-3b-instruct-q4_k_m.gguf' = 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf'
+          }
+          $sums = Get-Content scripts/models.sha256
+          foreach ($name in $models.Keys) {
+            $file = "ci-models\$name"
+            if (-not (Test-Path $file)) { curl.exe -fsSL --retry 3 -o $file $models[$name]; if ($LASTEXITCODE) { throw "download $name failed" } }
+            $expected = ($sums | Where-Object { $_ -match " $([regex]::Escape($name))$" }).Split(' ')[0]
+            $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $expected) { Remove-Item $file; throw "$name checksum mismatch" }
+            Copy-Item $file publish\Models\
+          }
+          $p = Start-Process -FilePath publish\HelaO2WhisperCue.exe -ArgumentList '--selftest', "$PWD\selftest.md" -PassThru
+          $null = $p.Handle  # keep the handle so ExitCode is available after WaitForExit
+          if (-not $p.WaitForExit(900000)) { $p.Kill(); throw "self-test timed out" }
+          Get-Content selftest.md
+          Get-Content selftest.md | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($p.ExitCode -ne 0) { throw "self-test failed (exit $($p.ExitCode))" }
+
+      - uses: actions/upload-artifact@v5
+        if: always() && matrix.gpu == 'Cpu'
+        with:
+          name: selftest-report
+          path: selftest.md
+          if-no-files-found: ignore
+          retention-days: 30
+
       - uses: actions/upload-artifact@v5
         with:
           name: HelaO2WhisperCue-win-x64-${{ matrix.gpu }}

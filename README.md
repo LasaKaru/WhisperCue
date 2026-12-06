@@ -104,6 +104,9 @@ Pick one in **Setup → Model profile**. All were measured end to end on a 4-vCP
 2. Under **Audio output**, pick the headphones or speakers that Meet or Teams plays through. The default device is fine in most cases.
 3. Click **Save & Warmup Cache**. This loads both models and pre-computes your CV + JD once, so each answer starts in well under a second instead of re-reading the CV every time.
 4. Leave **Invisible** on. Start a test screen share in Meet or Teams and check that the overlay doesn't appear for viewers. The footer should say `● hidden from screen share`.
+5. Optional, once per computer: **Setup → About → Run system check**. In about a minute it checks Windows, CPU and memory, both model files, your speakers and microphone, transcribes a recorded question, writes an answer from a sample CV, and tests the saved warm cache and settings encryption. Each line shows ✔, ⚠ or ✖ with what to fix. Copy the results with the copy button if you need support.
+
+The same check runs on GitHub's Windows machines on every build (`HelaO2WhisperCue.exe --selftest report.md`), with the real Fast models. The report is on each run's summary page.
 
 ## 3. During the call
 

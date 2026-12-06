@@ -69,6 +69,11 @@
     <Resource Include="Assets\helao2-logo.png;Assets\helao2-mark.png;Assets\app.ico" />
   </ItemGroup>
 
+  <!-- Short recorded question used by the system check -->
+  <ItemGroup>
+    <None Include="Assets\selftest-question.wav" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Copy downloaded model files (Models\*.bin, Models\*.gguf) next to the exe. -->
   <ItemGroup>
     <None Include="Models\**\*.bin;Models\**\*.gguf" CopyToOutputDirectory="PreserveNewest" />

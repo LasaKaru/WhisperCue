@@ -404,6 +404,22 @@ public sealed class LocalLlmService : IDisposable
         }
     }
 
+    /// <summary>Forget the warmed prompt in memory (the next warm-up restores from disk or recomputes).</summary>
+    public async Task InvalidatePrefixAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _cachedSystemPrompt = null;
+            _prefixTokenCount = 0;
+            _context?.NativeHandle.MemoryClear(true);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Delete every saved warm cache (e.g. after removing a CV).</summary>
     public static int ClearDiskCache(string directory)
     {

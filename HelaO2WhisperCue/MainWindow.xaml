@@ -744,6 +744,48 @@
                                     </WrapPanel>
                                     <Border Style="{StaticResource Card}" Background="{StaticResource InputBrush}" Margin="0,12,0,0" Padding="12,10">
                                         <StackPanel>
+                                            <DockPanel LastChildFill="False">
+                                                <TextBlock Text="System check" Style="{StaticResource SectionTitle}" />
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Padding="10,4" Command="{Binding CopySystemCheckCommand}">
+                                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" />
+                                                </Button>
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Margin="0" Padding="12,4" Command="{Binding RunSystemCheckCommand}"
+                                                        IsEnabled="{Binding IsCheckingSystem, Converter={StaticResource InvertBool}}">
+                                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Run system check" /></StackPanel>
+                                                </Button>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding SystemCheckSummary}" Style="{StaticResource HelpText}" FontSize="11.5" Margin="0,2,0,6" />
+                                            <ItemsControl ItemsSource="{Binding SystemCheckResults}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="0,2">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="18" />
+                                                                <ColumnDefinition Width="130" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock x:Name="Mark" Text="{Binding Icon}" Foreground="{StaticResource AccentBrush}" />
+                                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11.5" />
+                                                            <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="11.5" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+                                                        </Grid>
+                                                        <DataTemplate.Triggers>
+                                                            <DataTrigger Binding="{Binding Status}" Value="Warn">
+                                                                <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource WarnBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Status}" Value="Fail">
+                                                                <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource DangerBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Status}" Value="Skip">
+                                                                <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource MutedBrush}" />
+                                                            </DataTrigger>
+                                                        </DataTemplate.Triggers>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Background="{StaticResource InputBrush}" Margin="0,12,0,0" Padding="12,10">
+                                        <StackPanel>
                                             <TextBlock Text="Custom development &amp; freelancing" Style="{StaticResource SectionTitle}" />
                                             <TextBlock Style="{StaticResource HelpText}" FontSize="11.5"
                                                        Text="Need a custom version of WhisperCue, an AI assistant for your business, or a web, desktop or mobile app? HelaO2 builds software end to end: .NET, web, AI integrations and more." />
