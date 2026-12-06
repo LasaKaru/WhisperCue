@@ -18,14 +18,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly Dispatcher _dispatcher;
     private readonly AppSettings _settings;
     private readonly AudioCaptureHub _audio = new();
+    private readonly MicActivityMonitor _mic = new();
+    private readonly TurnTracker _turnTracker = new();
+    private readonly DispatcherTimer _turnTimer;
     private readonly WhisperTranscriptionService _whisper = new();
     private readonly LocalLlmService _llm = new();
     private readonly List<ConversationTurn> _turns = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _modelGate = new(1, 1);
 
-    /// <summary>A new utterance starting this soon after the previous one ended is the same speaker continuing.</summary>
-    private const int ContinuationGapMs = 2500;
 
     private CancellationTokenSource? _generationCts;
     private Task _generationTask = Task.CompletedTask;
@@ -38,8 +39,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly object _speculativeLock = new();
     // Early transcriptions by utterance id: several devices (Teams headset + browser speakers) can be speaking.
     private readonly Dictionary<long, (int Revision, Task<string> Text)> _speculative = new();
-    private string _lastFinalText = string.Empty;
-    private long _lastFinalTick;
     private bool _disposed;
 
     public MainViewModel(AppSettings settings)
@@ -65,6 +64,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _autoAnswer = settings.AutoAnswer;
         _smartFilter = settings.SmartFilter;
         _livePartials = settings.LivePartials;
+        _detectMyVoice = settings.DetectMyVoice;
+        _micThreshold = settings.MicThreshold;
+        _waitForCompleteQuestions = settings.WaitForCompleteQuestions;
+        _extraWaitMs = settings.ExtraWaitMs;
         _isInvisible = settings.InvisibleMode;
         _isTopmost = settings.Topmost;
         _hideFromTaskbar = settings.HideFromTaskbar;
@@ -79,7 +82,27 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _audio.CaptureFailed += message => Ui(() => _ = RecoverCaptureAsync(message));
         _audio.DeviceChanged += () => Ui(() => _ = RecoverCaptureAsync(null));
 
+        _mic.SpeakingChanged += speaking => Ui(() => IsUserSpeaking = speaking);
+        _audio.LevelChanged += level => _mic.ReportCallLevel(level);
+        _mic.CaptureFailed += message => Ui(() =>
+        {
+            _turnTracker.User = null;
+            IsUserSpeaking = false;
+            StatusDetail = $"{message}. Continuing without voice detection.";
+        });
+        ApplyTurnSettings();
+
+        // Releases questions that were held because they sounded unfinished.
+        _turnTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
+        _turnTimer.Tick += (_, _) =>
+        {
+            if (_turnTracker.OnTick() is { } decision) ApplyDecision(decision, sttSeconds: null);
+        };
+        _turnTimer.Start();
+
         RefreshDevices();
+        foreach (var mic in MicActivityMonitor.GetCaptureDevices()) MicDevices.Add(mic);
+        _selectedMicDevice = MicDevices.FirstOrDefault(d => d.Id == settings.MicDeviceId) ?? MicDevices.FirstOrDefault();
         var match = AudioDevices.FirstOrDefault(d => d.Id == settings.AudioDeviceId);
         _selectedAudioDevice = match ?? AudioDevices.FirstOrDefault();
         SetStatus(AppStatus.Idle, "Open Setup, paste your CV + job description, then click Save & Warmup.");
@@ -133,6 +156,60 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty] private AudioDeviceInfo? _selectedAudioDevice;
 
     public ObservableCollection<AudioDeviceInfo> AudioDevices { get; } = new();
+    public ObservableCollection<AudioDeviceInfo> MicDevices { get; } = new();
+
+    // ----- "me vs them" and unfinished questions
+    [ObservableProperty] private bool _detectMyVoice;
+    [ObservableProperty] private AudioDeviceInfo? _selectedMicDevice;
+    [ObservableProperty] private double _micThreshold;
+    [ObservableProperty] private bool _waitForCompleteQuestions;
+    [ObservableProperty] private int _extraWaitMs;
+    /// <summary>The user is speaking into their microphone right now.</summary>
+    [ObservableProperty] private bool _isUserSpeaking;
+
+    partial void OnDetectMyVoiceChanged(bool value)
+    {
+        ApplyTurnSettings();
+        if (IsListening) RestartMic();
+    }
+
+    partial void OnSelectedMicDeviceChanged(AudioDeviceInfo? value)
+    {
+        if (IsListening && DetectMyVoice) RestartMic();
+    }
+
+    partial void OnMicThresholdChanged(double value) => ApplyTurnSettings();
+    partial void OnWaitForCompleteQuestionsChanged(bool value) => ApplyTurnSettings();
+    partial void OnExtraWaitMsChanged(int value) => ApplyTurnSettings();
+
+    private void ApplyTurnSettings()
+    {
+        _mic.Threshold = (float)MicThreshold;
+        _turnTracker.WaitForCompleteQuestions = WaitForCompleteQuestions;
+        _turnTracker.HoldMs = ExtraWaitMs;
+        _turnTracker.User = DetectMyVoice && _mic.IsCapturing ? _mic : null;
+    }
+
+    private void StartMic()
+    {
+        if (!DetectMyVoice) return;
+        try
+        {
+            _mic.Start(SelectedMicDevice?.Id);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or NotSupportedException)
+        {
+            StatusDetail = $"Microphone not available ({ex.Message}). Continuing without voice detection.";
+        }
+        ApplyTurnSettings();
+    }
+
+    private void RestartMic()
+    {
+        _mic.Stop();
+        IsUserSpeaking = false;
+        StartMic();
+    }
 
     // ------------------------------------------------------------------ Window
 
@@ -191,6 +268,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             ApplyAudioSettings();
             _audio.Start(SelectedAudioDevice?.Id);
+            StartMic();
             IsListening = true;
             SetStatus(AppStatus.Listening, $"Listening to: {_audio.DeviceName}");
         }
@@ -220,6 +298,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private async Task TriggerNowAsync()
     {
+        if (_turnTracker.ReleaseHeld() is { } held)
+        {
+            ApplyDecision(held, sttSeconds: null);
+            return;
+        }
+
         SpeechSegment? buffered = _audio.IsCapturing ? _audio.ForceFlush() : null;
         if (buffered is not null)
         {
@@ -242,6 +326,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         CancelGeneration();
         _turns.Clear();
+        _turnTracker.Reset();
         _lastHeardText = string.Empty;
         _activeQuestion = string.Empty;
         LiveTranscript = string.Empty;
@@ -410,34 +495,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     return;
                 }
 
-                // The same call audio playing on two devices at once (e.g. a virtual audio cable mirroring the
-                // speakers) produces the same sentence twice: answer it once.
-                long now = Environment.TickCount64;
-                if (!forced && now - _lastFinalTick < 4000 && string.Equals(text, _lastFinalText, StringComparison.OrdinalIgnoreCase))
-                    return;
-                _lastFinalText = text;
-                _lastFinalTick = now;
-                TranscriptSource = segment.Source;
-
-                // The speaker paused briefly mid-question while we had started answering: treat it as one question.
-                // A longer gap means a new question, even if the previous answer is still streaming.
-                bool continuing = !_generationTask.IsCompleted
-                                  && !string.IsNullOrEmpty(_activeQuestion)
-                                  && segment.GapBeforeMs <= ContinuationGapMs;
-                _lastHeardText = continuing ? $"{_activeQuestion} {text}" : text;
-                LiveTranscript = _lastHeardText;
-                LatencyText = $"speech→text {sttSeconds:0.0}s";
-
-                if (forced || (AutoAnswer && (!SmartFilter || continuing || LooksLikeQuestion(text))))
-                {
-                    StartAnswer(_lastHeardText, continuesActive: continuing);
-                }
-                else
-                {
-                    StatusDetail = AutoAnswer
-                        ? "Not a question (smart filter) — press Trigger Now to answer anyway."
-                        : "Auto-answer is off — press Trigger Now to answer.";
-                }
+                // Who spoke, is the question finished, does it continue the previous one? See TurnTracker.
+                var decision = _turnTracker.OnTranscript(text, segment, forced, AutoAnswer, SmartFilter);
+                if (decision.Action != TurnAction.Ignore || decision.Reason != "that was your own voice")
+                    TranscriptSource = segment.Source;
+                ApplyDecision(decision, sttSeconds);
             });
         }
         catch (OperationCanceledException)
@@ -551,10 +613,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _generationCts = cts;
         int id = ++_generationId;
         _activeQuestion = question;
+        _turnTracker.AnswerStarted(question);
 
-        QuickResponse = string.Empty;
-        DeepResponse = string.Empty;
-        UnsupportedClaims = string.Empty;
+        // A continued question keeps the previous answer on screen until the new one starts (no blank flash).
+        if (!continuesActive)
+        {
+            QuickResponse = string.Empty;
+            DeepResponse = string.Empty;
+            UnsupportedClaims = string.Empty;
+        }
         SetStatus(AppStatus.Thinking, string.Empty);
 
         string systemPrompt = BuildSystemPrompt();
@@ -604,6 +671,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 string stt = LatencyText.StartsWith("speech", StringComparison.Ordinal) ? LatencyText.Split(" · ")[0] + " · " : string.Empty;
                 LatencyText = $"{stt}first word {stats.TimeToFirstToken.TotalSeconds:0.0}s · {tps:0} tok/s";
                 _activeQuestion = string.Empty;
+                _turnTracker.AnswerFinished();
                 SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle, string.Empty);
             });
         }
@@ -617,6 +685,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 if (id != _generationId) return;
                 _activeQuestion = string.Empty;
+                _turnTracker.AnswerFinished();
                 SetStatus(AppStatus.Error, $"Answer failed: {ex.Message}");
             });
             Debug.WriteLine(ex);
@@ -683,6 +752,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void StopListening()
     {
         _audio.Stop();
+        _mic.Stop();
+        IsUserSpeaking = false;
+        ApplyTurnSettings();
+        _turnTracker.Reset();
         IsListening = false;
         IsSpeechActive = false;
         AudioLevel = 0;
@@ -721,21 +794,52 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void OnSpeechStarted() => Ui(() =>
     {
         IsSpeechActive = true;
-        PartialTranscript = "…";
+        _turnTracker.OnSpeechStarted();
+        if (_turnTracker.HeldQuestion is null) PartialTranscript = "…";
     });
 
-    // Questions and requests: "?", interrogatives, or imperative prompts like "tell me", "walk me through".
-    [GeneratedRegex(@"\?|^\s*(so|and|okay|ok|right|well|now|alright)?[\s,]*(what|why|how|when|where|which|who|whose|can|could|would|will|do|does|did|have|has|are|is|were|was|should|shall|may)\b|\b(tell me|walk me|talk me|describe|explain|share|give me|talk about|take me through|elaborate|example of|your experience|how would you|what would you|have you ever|do you have|are you familiar|why do you|why should)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex QuestionRegex();
-
-    public static bool LooksLikeQuestion(string text)
+    /// <summary>Carry out what the turn tracker decided. UI thread only.</summary>
+    private void ApplyDecision(TurnDecision decision, double? sttSeconds)
     {
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        if (QuestionRegex().IsMatch(text)) return true;
-        int words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-        return words >= 14; // a long statement usually expects a response
+        if (sttSeconds is { } stt) LatencyText = $"speech→text {stt:0.0}s";
+        switch (decision.Action)
+        {
+            case TurnAction.Answer:
+                _lastHeardText = decision.Question;
+                LiveTranscript = decision.Question;
+                PartialTranscript = string.Empty;
+                StartAnswer(decision.Question, decision.ContinuesActive);
+                if (decision.Reason.Length > 0) StatusDetail = $"Answering ({decision.Reason}).";
+                break;
+
+            case TurnAction.Hold:
+                _lastHeardText = decision.Question;
+                LiveTranscript = decision.Question;
+                PartialTranscript = "… waiting: the question sounds unfinished";
+                if (Status is not (AppStatus.Thinking or AppStatus.Streaming)) SetStatus(AppStatus.Waiting, string.Empty);
+                break;
+
+            case TurnAction.Ignore:
+                if (decision.Reason == "that was your own voice")
+                {
+                    StatusDetail = "Ignored your own voice coming back through the call audio.";
+                    break;
+                }
+                if (decision.Reason == "same sentence heard on two devices") break;
+                _lastHeardText = decision.Question;
+                LiveTranscript = decision.Question;
+                StatusDetail = decision.Reason switch
+                {
+                    "not a question" => "Not a question — press Trigger Now to answer anyway.",
+                    "auto-answer is off" => "Auto-answer is off — press Trigger Now to answer.",
+                    _ => $"Not answered: {decision.Reason}.",
+                };
+                if (Status == AppStatus.Waiting) SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle, string.Empty);
+                break;
+        }
     }
+
+    public static bool LooksLikeQuestion(string text) => TurnTracker.LooksLikeQuestion(text);
 
     // ------------------------------------------------------------------ Helpers
 
@@ -749,6 +853,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             AppStatus.Listening => "LISTENING",
             AppStatus.Thinking => "THINKING",
             AppStatus.Streaming => "STREAMING",
+            AppStatus.Waiting => "WAITING",
             AppStatus.Error => "ERROR",
             _ => status.ToString().ToUpperInvariant(),
         };
@@ -832,6 +937,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _settings.AutoAnswer = AutoAnswer;
         _settings.SmartFilter = SmartFilter;
         _settings.LivePartials = LivePartials;
+        _settings.DetectMyVoice = DetectMyVoice;
+        _settings.MicDeviceId = SelectedMicDevice?.Id ?? string.Empty;
+        _settings.MicThreshold = MicThreshold;
+        _settings.WaitForCompleteQuestions = WaitForCompleteQuestions;
+        _settings.ExtraWaitMs = ExtraWaitMs;
         _settings.InvisibleMode = IsInvisible;
         _settings.Topmost = IsTopmost;
         _settings.HideFromTaskbar = HideFromTaskbar;
@@ -851,7 +961,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
 
+        _turnTimer.Stop();
         _audio.Dispose();
+        _mic.Dispose();
         try { _lifetime.Cancel(); } catch (ObjectDisposedException) { }
         CancelGeneration();
         try

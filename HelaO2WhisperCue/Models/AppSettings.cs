@@ -30,6 +30,16 @@ public sealed class AppSettings
     public int MinSpeechMs { get; set; } = 900;
     public bool LivePartials { get; set; } = true;
 
+    // ----- Turn taking ("me vs them", unfinished questions)
+    /// <summary>Watch the microphone to know when I am speaking (voice activity only, nothing is recorded).</summary>
+    public bool DetectMyVoice { get; set; } = true;
+    /// <summary>Capture endpoint id. Empty = the default communications microphone.</summary>
+    public string MicDeviceId { get; set; } = string.Empty;
+    public double MicThreshold { get; set; } = 0.02;
+    /// <summary>Wait a little longer when a question sounds unfinished ("Tell me about a time when you...").</summary>
+    public bool WaitForCompleteQuestions { get; set; } = true;
+    public int ExtraWaitMs { get; set; } = 1500;
+
     // ----- Models -----
     public string WhisperModelPath { get; set; } = DefaultWhisperModel;
     public string LlmModelPath { get; set; } = DefaultLlmModel;
@@ -107,6 +117,9 @@ public sealed class AppSettings
         JobDescriptionText ??= string.Empty;
         ExtraNotes ??= string.Empty;
         AudioDeviceId ??= string.Empty;
+        MicDeviceId ??= string.Empty;
+        MicThreshold = Math.Clamp(double.IsFinite(MicThreshold) ? MicThreshold : 0.02, 0.002, 0.2);
+        ExtraWaitMs = Math.Clamp(ExtraWaitMs, 300, 4000);
         if (string.IsNullOrWhiteSpace(WhisperModelPath)) WhisperModelPath = DefaultWhisperModel;
         if (string.IsNullOrWhiteSpace(LlmModelPath)) LlmModelPath = DefaultLlmModel;
 

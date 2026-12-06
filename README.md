@@ -74,15 +74,25 @@ Pick one in **Setup → Model profile**. All were measured end to end on a 4-vCP
 ## 3. During the call
 
 - Click **● Start Listening** or press `Ctrl+Shift+L`.
-- When the interviewer finishes a question and pauses (1.2 s by default), both cards start streaming.
-- **⚡ Trigger Now** (`Ctrl+Shift+Space`) answers straight away, without waiting for the pause. If nothing is buffered, it re-answers the last question.
-- If the interviewer keeps talking while an answer is streaming, the new speech is merged into the question and the answer restarts.
-- **Smart filter** skips small talk ("okay, great", "mm-hm") so it doesn't replace the answer you are reading. Trigger Now always answers.
+- When the interviewer finishes a question (a 0.7 s pause), both cards start streaming.
+- **If the question sounds unfinished**, for example "Tell me about a time when you…", the status shows **WAITING** and the app waits up to 1.5 s more for the rest instead of answering half a question. If the interviewer continues, both parts are answered as one question. If *you* start speaking, the question was clearly finished, so it's answered at once.
+- **⚡ Trigger Now** (`Ctrl+Shift+Space`) answers straight away, including a question that is waiting. If nothing is buffered, it re-answers the last question.
+- If the interviewer keeps talking while an answer is streaming, the new speech is merged into the question and the answer updates. The old answer stays on screen until the new one starts.
+- **Smart filter** skips small talk ("okay, great", "mm-hm") so it doesn't replace the answer you are reading. A statement just before a question ("We use Kafka heavily here.") is kept and answered together with the question.
 - Type a question in the box under the transcript and press Enter to ask it silently.
 - `Ctrl+Shift+H` hides or shows the overlay instantly.
 - **Clear** resets the screen and the conversation history at the start of a new interview.
 
-Only the *other* side is captured (the loopback of your speakers), so your own voice from the microphone is never sent for an answer.
+### "Me" vs "them"
+
+The interviewer is what your speakers or headset **play**. You are your **microphone**. With **Detect my voice** on (the default), WhisperCue also watches your mic, but only for *when* you're speaking. Your voice is never recorded or transcribed. The **🎙 YOU** badge lights up while you talk. This lets it:
+
+- **ignore your own voice** if it comes back through the call audio (an echo from the other side, or an app's side-tone);
+- **ignore the interviewer's "mm-hm", "right", "OK, I see"** while you're answering, but still answer a real question if they interrupt you;
+- **answer a waiting question immediately** when you start speaking;
+- **not mistake the interviewer for you** on laptop speakers, where their voice also reaches your mic. That leak is much quieter than the call audio, so it isn't counted as you.
+
+Background noise (music, a fan, an echoey room) is measured continuously and the speech threshold rises above it, so the app doesn't get stuck thinking someone is still talking.
 
 ## Settings (Setup drawer)
 
@@ -98,6 +108,9 @@ Only the *other* side is captured (the loopback of your speakers), so your own v
 | GPU layers | 0 (99 in GPU builds) | How much of the model runs on the GPU. |
 | Context size | 4096 | Raise to 8192 for very long CVs or JDs (uses ~300 MB more RAM). |
 | Live partial transcript | on | Shows words while the interviewer is still talking. Turn it off on slow CPUs. |
+| Detect my voice | on | Watches your mic to tell you apart from the interviewer (voice activity only; nothing recorded). |
+| Mic sensitivity | 0.020 | Lower it if the 🎙 YOU badge doesn't light when you speak; raise it if it lights from background noise. |
+| Wait when unfinished / Extra wait | on / 1500 ms | How long to wait for the rest of a question that sounds cut off. |
 | Hide from taskbar & Alt+Tab | off | Makes the overlay a tool window. |
 
 Settings, including your CV and JD, are saved locally to `%LocalAppData%\HelaO2WhisperCue\settings.json`. Unexpected errors are logged to `error.log` in the same folder.
@@ -148,6 +161,8 @@ Accuracy features:
 - **Devices that change mid-call** are handled. Plug in headphones, a Bluetooth headset switches to hands-free, or a device is added or removed, and WhisperCue reconnects automatically.
 - **Not supported:** calls on your phone, and setups where call audio never reaches a Windows output device.
 
+Tested turn-taking with real audio: a simulated interview with the interviewer on the call audio and "you" on a microphone. It covered a question with a 1.6 s pause in the middle (answered once, as a whole, 1.1 s after it ended), your answer echoing back through the call audio (ignored), the interviewer's voice leaking into your mic from the speakers (not mistaken for you), "OK, I see" while you talk (ignored), a statement followed by a question (answered together), and the interviewer interrupting you with a question (answered). The same decisions were checked again in unit tests with exact timings.
+
 Tested: two simulated meetings playing on two devices at once. *Teams* on a 48 kHz float headset and *Google Meet in Chrome* on 44.1 kHz 16-bit speakers, with a Meet notification chime overlapping a Teams question. Every question was picked up from the right device, a mid-sentence pause was merged into one question, and small talk was ignored.
 
 **Hiding from screen share** uses the Windows `WDA_EXCLUDEFROMCAPTURE` flag. Windows applies it to screen capture by Zoom, Teams, Google Meet (Chrome and Edge), OBS, the Snipping Tool and screenshot tools, so viewers see your desktop without the overlay. Always confirm with a test share before an interview. It cannot hide the window from a camera pointed at your screen, or from remote-control or proctoring software that reads the screen another way.
@@ -172,7 +187,11 @@ HelaO2WhisperCue/
   Models/AppSettings.cs           settings.json persistence
   Models/ConversationTurn.cs      Q&A history for follow-up questions
   Models/ModelProfile.cs          Fast / Accurate / Fastest / Best model pairs
-  Services/AudioCaptureService.cs WASAPI loopback, downmix and resample to 16 kHz, voice detection with 250 ms pre-roll
+  Services/AudioCaptureService.cs WASAPI loopback, downmix and resample to 16 kHz, voice detection with 250 ms pre-roll and adaptive noise floor
+  Services/AudioCaptureHub.cs     one capture per output device (Teams headset + browser speakers at once)
+  Services/MicActivityMonitor.cs  when the user speaks (mic voice activity only), ignoring speaker leakage
+  Services/TurnTracker.cs         turn-taking: unfinished questions, continuations, echoes, interjections, context
+  Services/SkillGapFinder.cs      job requirements missing from the CV; "Not in your CV" warnings
   Services/WhisperTranscriptionService.cs   Whisper.net, cleanup, vocabulary prompt
   Services/LocalLlmService.cs     LLamaSharp, cached CV+JD prefix, streamed sampling
   Services/DualResponseParser.cs  splits the [QUICK]/[DEEP] stream

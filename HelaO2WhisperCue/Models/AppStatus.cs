@@ -7,5 +7,7 @@ public enum AppStatus
     Listening,
     Thinking,
     Streaming,
+    /// <summary>The question sounded unfinished: waiting a moment for the rest.</summary>
+    Waiting,
     Error,
 }

@@ -21,6 +21,9 @@ public sealed record SpeechSegment(float[] Samples, int GapBeforeMs, long Uttera
 {
     /// <summary>Name of the output device the speech came from (e.g. "Headset (Teams)").</summary>
     public string Source { get; init; } = string.Empty;
+    /// <summary>Environment.TickCount64 when the speech started and when the last voiced frame was heard.</summary>
+    public long StartTick { get; init; }
+    public long EndTick { get; init; }
 }
 
 /// <summary>
@@ -55,6 +58,17 @@ public sealed class AudioCaptureService : IDisposable
     private long _utteranceId;
     private int _revision;
     private bool _earlyPauseSent;
+    private long _speechStartTick;
+
+    // Adaptive noise floor: steady background sound (music, fan, an echoey room) above the fixed threshold would
+    // otherwise keep an utterance "open" forever. The floor is a low percentile of the last ~3 s of frame levels.
+    private const int FloorWindowFrames = 100;
+    private const float NoiseFloorFactor = 2.5f;
+    private const float MaxAdaptiveThreshold = 0.12f;
+    private readonly float[] _levelHistory = new float[FloorWindowFrames];
+    private int _levelHistoryPos;
+    private int _levelHistoryCount;
+    private float _noiseFloor;
     private int _currentGapMs = int.MaxValue;
     private int _samplesAtLastVoice;
 
@@ -208,7 +222,7 @@ public sealed class AudioCaptureService : IDisposable
         lock (_sync)
         {
             if (!_inSpeech || _speech.Count < TargetSampleRate / 3) return null;
-            var segment = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
+            var segment = MakeSegment(_speech.ToArray());
             EndSpeech();
             return segment;
         }
@@ -346,7 +360,8 @@ public sealed class AudioCaptureService : IDisposable
 
         lock (_sync)
         {
-            float threshold = SilenceThreshold;
+            TrackNoiseFloor(rms);
+            float threshold = EffectiveThreshold;
             if (!_inSpeech)
             {
                 if (rms > threshold)
@@ -354,6 +369,7 @@ public sealed class AudioCaptureService : IDisposable
                     _inSpeech = true;
                     started = true;
                     _utteranceId = Interlocked.Increment(ref s_utteranceCounter);
+                    _speechStartTick = now;
                     _revision = 0;
                     _earlyPauseSent = false;
                     _currentGapMs = _previousSpeechEndTick == long.MinValue
@@ -392,7 +408,7 @@ public sealed class AudioCaptureService : IDisposable
                 int lengthMs = _speech.Count * 1000 / TargetSampleRate;
                 if (lengthMs >= MaxUtteranceMs)
                 {
-                    utterance = new SpeechSegment(_speech.ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
+                    utterance = MakeSegment(_speech.ToArray());
                     EndSpeech();
                 }
                 // Only while the speaker is actually talking: a partial started during the closing pause would
@@ -428,13 +444,13 @@ public sealed class AudioCaptureService : IDisposable
                 if (!_earlyPauseSent && _voicedMs >= MinSpeechMs)
                 {
                     _earlyPauseSent = true;
-                    early = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
+                    early = MakeSegment(_speech.GetRange(0, keep).ToArray());
                 }
             }
             else
             {
                 if (_voicedMs >= MinSpeechMs)
-                    utterance = new SpeechSegment(_speech.GetRange(0, keep).ToArray(), _currentGapMs, _utteranceId, _revision) { Source = DeviceName };
+                    utterance = MakeSegment(_speech.GetRange(0, keep).ToArray());
                 EndSpeech();
             }
         }
@@ -450,6 +466,29 @@ public sealed class AudioCaptureService : IDisposable
         LevelChanged?.Invoke(0f);
         if (utterance is not null) UtteranceReady?.Invoke(utterance);
     }
+
+    /// <summary>Threshold actually used: the configured one, raised above steady background noise.</summary>
+    public float EffectiveThreshold => Math.Max(SilenceThreshold, Math.Min(MaxAdaptiveThreshold, _noiseFloor * NoiseFloorFactor));
+
+    private void TrackNoiseFloor(float rms)
+    {
+        _levelHistory[_levelHistoryPos] = rms;
+        _levelHistoryPos = (_levelHistoryPos + 1) % FloorWindowFrames;
+        if (_levelHistoryCount < FloorWindowFrames) _levelHistoryCount++;
+        if (_levelHistoryCount < FloorWindowFrames || _levelHistoryPos % 10 != 0) return;
+
+        var sorted = (float[])_levelHistory.Clone();
+        Array.Sort(sorted);
+        _noiseFloor = sorted[FloorWindowFrames / 10]; // 10th percentile: the quietest moments, even inside speech
+    }
+
+    private SpeechSegment MakeSegment(float[] samples) =>
+        new(samples, _currentGapMs, _utteranceId, _revision)
+        {
+            Source = DeviceName,
+            StartTick = _speechStartTick,
+            EndTick = _lastVoiceTick,
+        };
 
     private void EndSpeech()
     {

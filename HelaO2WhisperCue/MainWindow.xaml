@@ -68,6 +68,10 @@
                                     <Setter Property="Background" Value="#1A4DA3FF" />
                                     <Setter Property="BorderBrush" Value="#664DA3FF" />
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding StatusText}" Value="WAITING">
+                                    <Setter Property="Background" Value="#1A4DD0E1" />
+                                    <Setter Property="BorderBrush" Value="#664DD0E1" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding StatusText}" Value="ERROR">
                                     <Setter Property="Background" Value="#1AFF5C7A" />
                                     <Setter Property="BorderBrush" Value="#66FF5C7A" />
@@ -92,6 +96,9 @@
                                     <DataTrigger Binding="{Binding StatusText}" Value="STREAMING">
                                         <Setter Property="Foreground" Value="{StaticResource InfoBrush}" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="WAITING">
+                                        <Setter Property="Foreground" Value="#4DD0E1" />
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding StatusText}" Value="ERROR">
                                         <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
                                     </DataTrigger>
@@ -102,8 +109,38 @@
                 </Border>
 
                 <!-- Live audio meter -->
-                <ProgressBar Grid.Column="2" Style="{StaticResource LevelMeter}" Value="{Binding AudioLevel, Mode=OneWay}"
-                             MaxWidth="160" HorizontalAlignment="Left" VerticalAlignment="Center" Width="160" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="THEM" Style="{StaticResource LabelText}" Margin="0,0,5,0" />
+                    <ProgressBar Style="{StaticResource LevelMeter}" Value="{Binding AudioLevel, Mode=OneWay}" Width="110" VerticalAlignment="Center" />
+                    <!-- Lights up while the microphone hears the user: "me" vs "them". -->
+                    <Border CornerRadius="8" Padding="7,1" Margin="10,0,0,0" BorderThickness="1"
+                            Visibility="{Binding DetectMyVoice, Converter={StaticResource BoolToVis}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderBrush" Value="#3A414C" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsUserSpeaking}" Value="True">
+                                        <Setter Property="Background" Value="#3300E5A8" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="🎙 YOU" FontFamily="{StaticResource MonoFont}" FontSize="10.5">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUserSpeaking}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                </StackPanel>
 
                 <!-- Window controls -->
                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
@@ -181,6 +218,38 @@
                             <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Content="↻" Command="{Binding RefreshDevicesCommand}" />
                             <ComboBox ItemsSource="{Binding AudioDevices}" SelectedItem="{Binding SelectedAudioDevice}" DisplayMemberPath="Name" />
                         </DockPanel>
+
+                        <!-- Me vs them -->
+                        <TextBlock Text="MY MICROPHONE (only to know WHEN you speak; never recorded or transcribed)" Style="{StaticResource LabelText}" Margin="0,12,0,4" TextWrapping="Wrap" />
+                        <DockPanel>
+                            <ToggleButton DockPanel.Dock="Left" Style="{StaticResource SwitchToggle}" Content="Detect my voice" IsChecked="{Binding DetectMyVoice}" />
+                            <ComboBox ItemsSource="{Binding MicDevices}" SelectedItem="{Binding SelectedMicDevice}" DisplayMemberPath="Name"
+                                      IsEnabled="{Binding DetectMyVoice}" />
+                        </DockPanel>
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="54" />
+                                <ColumnDefinition Width="18" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="54" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="28" />
+                                <RowDefinition Height="28" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Column="0" Text="Mic sensitivity" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                            <Slider Grid.Column="1" Minimum="0.005" Maximum="0.08" SmallChange="0.001" LargeChange="0.005" Value="{Binding MicThreshold}" IsEnabled="{Binding DetectMyVoice}" />
+                            <TextBlock Grid.Column="2" Text="{Binding MicThreshold, StringFormat={}{0:0.000}}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                            <TextBlock Grid.Column="4" Text="Extra wait" Style="{StaticResource LabelText}" Margin="0,0,8,0" />
+                            <Slider Grid.Column="5" Minimum="500" Maximum="3000" SmallChange="100" LargeChange="250" IsSnapToTickEnabled="True" TickFrequency="100"
+                                    Value="{Binding ExtraWaitMs}" IsEnabled="{Binding WaitForCompleteQuestions}" />
+                            <TextBlock Grid.Column="6" Text="{Binding ExtraWaitMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
+                            <ToggleButton Grid.Row="1" Grid.ColumnSpan="7" Style="{StaticResource SwitchToggle}" IsChecked="{Binding WaitForCompleteQuestions}"
+                                          Content="Wait when a question sounds unfinished (&quot;Tell me about a time when you…&quot;) instead of answering half of it" />
+                        </Grid>
 
                         <!-- Models -->
                         <TextBlock Text="MODEL PROFILE (speed vs accuracy)" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
