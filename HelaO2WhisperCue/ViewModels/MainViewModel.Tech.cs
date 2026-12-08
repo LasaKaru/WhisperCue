@@ -14,7 +14,7 @@ public sealed partial class MainViewModel
 
     [ObservableProperty] private bool _useTechAnswers;
     [ObservableProperty] private string _techAnswerFilter = string.Empty;
-    [ObservableProperty] private TechAnswer? _selectedTechAnswer;
+    [ObservableProperty] private TechAnswer? _selectedTechAnswer = TechAnswerLibrary.All[0];
 
     public ObservableCollection<TechAnswer> FilteredTechAnswers { get; } = new(TechAnswerLibrary.All);
 
