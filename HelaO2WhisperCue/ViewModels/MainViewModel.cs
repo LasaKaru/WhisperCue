@@ -85,6 +85,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _detectMyVoice = settings.DetectMyVoice;
         _micThreshold = settings.MicThreshold;
         _waitForCompleteQuestions = settings.WaitForCompleteQuestions;
+        _answeringQuietMs = settings.AnsweringQuietMs;
         _extraWaitMs = settings.ExtraWaitMs;
         _isInvisible = settings.InvisibleMode;
         _isTopmost = settings.Topmost;
@@ -187,6 +188,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnDetectMyVoiceChanged(bool value)
     {
+        OnPropertyChanged(nameof(ThemOnly));
         ApplyTurnSettings();
         if (IsListening) RestartMic();
     }
@@ -205,6 +207,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _mic.Threshold = (float)MicThreshold;
         _turnTracker.WaitForCompleteQuestions = WaitForCompleteQuestions;
         _turnTracker.HoldMs = ExtraWaitMs;
+        _turnTracker.AnsweringQuietMs = AnsweringQuietMs;
         _turnTracker.User = DetectMyVoice && _mic.IsCapturing ? _mic : null;
     }
 
@@ -345,6 +348,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         CancelGeneration();
         _turns.Clear();
         History.Clear();
+        ResetAnswerView();
         _turnTracker.Reset();
         _lastHeardText = string.Empty;
         _activeQuestion = string.Empty;
@@ -629,6 +633,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             AddTurn(new ConversationTurn(_activeQuestion, QuickResponse, DeepResponse, DateTime.Now));
         }
 
+        ResetAnswerView();
         var type = QuestionClassifier.Classify(question);
         QuestionTypeLabel = QuestionClassifier.Label(type);
         _answerQuestion = question;
@@ -912,6 +917,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     break;
                 }
                 if (decision.Reason == "same sentence heard on two devices") break;
+                if (IsReactionWhileAnswering(decision.Reason))
+                {
+                    // Keep the question, its answer, and what 👍/↻ act on: they only reacted to what you're saying.
+                    StatusDetail = $"They said \"{Shorten(decision.Question, 60)}\" while you were answering: your answer stays.";
+                    break;
+                }
                 _lastHeardText = decision.Question;
                 LiveTranscript = decision.Question;
                 StatusDetail = decision.Reason switch
@@ -1039,6 +1050,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _settings.MicDeviceId = SelectedMicDevice?.Id ?? string.Empty;
         _settings.MicThreshold = MicThreshold;
         _settings.WaitForCompleteQuestions = WaitForCompleteQuestions;
+        _settings.AnsweringQuietMs = AnsweringQuietMs;
         _settings.ExtraWaitMs = ExtraWaitMs;
         _settings.InvisibleMode = IsInvisible;
         _settings.Topmost = IsTopmost;

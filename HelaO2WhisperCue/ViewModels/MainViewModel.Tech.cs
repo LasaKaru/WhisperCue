@@ -36,6 +36,7 @@ public sealed partial class MainViewModel
     /// <summary>Shows a library answer on the cards, exactly as when the interviewer asks it.</summary>
     private void ShowTechAnswer(string question, TechAnswer answer, string badge)
     {
+        ResetAnswerView();
         CancelGeneration();
         ++_generationId;
         _activeQuestion = string.Empty;

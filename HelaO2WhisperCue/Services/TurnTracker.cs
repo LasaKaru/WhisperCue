@@ -26,12 +26,18 @@ public sealed record TurnDecision(TurnAction Action, string Question, bool Conti
 ///    the interviewer's "mm-hm / right" while the user is talking is ignored, and if the user starts speaking
 ///    while a question is held, the question is clearly finished, so it is answered at once.
 ///  - Context: a statement just before a question ("We use Kafka heavily.") is kept and answered with it.
+///  - The answer stays while the user is answering: from the user's first words after an answer appears until
+///    they have been quiet for <see cref="AnsweringQuietMs"/> (thinking pauses included), only a clear question
+///    from the interviewer replaces it; "right", "OK, makes sense" or a long remark without a question do not.
+///    Without the microphone ("them only"), remarks soon after an answer must be clear questions too.
 /// </summary>
 public sealed partial class TurnTracker
 {
     private const int DuplicateWindowMs = 4000;
     private const int ContextWindowMs = 12000;
     private const int MaxHeldWhileSpeakingMs = 8000;
+    /// <summary>Without a microphone: for this long after an answer, only clear questions replace it.</summary>
+    private const int ThemOnlyProtectMs = 45000;
 
     private readonly Func<long> _clock;
     private Held? _held;
@@ -43,6 +49,8 @@ public sealed partial class TurnTracker
     // When the interviewer last started talking, and when the words of the question being answered ended.
     private long _lastSpeechStartTick = long.MinValue / 2;
     private long _activeQuestionEndTick = long.MinValue / 2;
+    // When the last answer was triggered: the user's answering starts after this.
+    private long _lastAnswerTick = long.MinValue / 2;
 
     private sealed record Held(string Text, string Source, long EndTick, long Until);
 
@@ -62,6 +70,25 @@ public sealed partial class TurnTracker
 
     public bool WaitForCompleteQuestions { get; set; } = true;
 
+    /// <summary>The user is done answering after this much silence (thinking pauses shorter than this don't end it).</summary>
+    public int AnsweringQuietMs { get; set; } = 4000;
+
+    /// <summary>
+    /// The user is answering the last question: they have spoken since it was answered, and their last words
+    /// were less than <see cref="AnsweringQuietMs"/> before <paramref name="at"/> (or they're still talking).
+    /// </summary>
+    public bool IsUserAnswering(long at)
+    {
+        if (User is null || _lastAnswerTick <= long.MinValue / 2) return false;
+        var mine = User.SpansBetween(_lastAnswerTick, at)
+            .Where(sp => sp.End >= _lastAnswerTick && sp.End - sp.Start >= 300)
+            .ToList();
+        return mine.Count > 0 && at - mine.Max(sp => sp.End) <= AnsweringQuietMs;
+    }
+
+    /// <summary>Same, for right now (the UI's "you're answering" hint).</summary>
+    public bool UserIsAnsweringNow => IsUserAnswering(_clock());
+
     public string? HeldQuestion => _held?.Text;
 
     public void AnswerStarted(string question)
@@ -80,6 +107,7 @@ public sealed partial class TurnTracker
     {
         _lastSpeechStartTick = long.MinValue / 2;
         _activeQuestionEndTick = long.MinValue / 2;
+        _lastAnswerTick = long.MinValue / 2;
         _held = null;
         _context = null;
         AnswerFinished();
@@ -144,14 +172,18 @@ public sealed partial class TurnTracker
 
         bool merged = continuing || mergedHeld;
         bool userTalking = UserWasAlreadySpeaking(segment);
+        // Paused to think mid-answer: still answering, so the answer on screen is protected the same way.
+        bool answering = !userTalking && IsUserAnswering(segment.StartTick > 0 ? segment.StartTick : now);
+        bool strict = userTalking || answering || (User is null && now - _lastAnswerTick <= ThemOnlyProtectMs);
         if (!merged)
         {
             if (userTalking && WordCount(text) < 4)
                 return Ignore("short interjection while you were speaking");
-            if (smartFilter && !LooksLikeQuestion(text))
+            bool isQuestion = strict ? IsClearQuestion(text) : LooksLikeQuestion(text);
+            if ((smartFilter || userTalking || answering) && !isQuestion)
             {
                 if (!userTalking && WordCount(text) >= 4) _context = (text, segment.Source, now);
-                return Ignore(userTalking ? "interviewer reacting while you speak" : "not a question");
+                return Ignore(userTalking || answering ? "interviewer reacting while you answer" : "not a question");
             }
             if (!autoAnswer) return Ignore("auto-answer is off");
 
@@ -200,6 +232,7 @@ public sealed partial class TurnTracker
     private TurnDecision Answer(string question, bool continuing, string reason, long questionEndTick)
     {
         _activeQuestionEndTick = questionEndTick;
+        _lastAnswerTick = _clock();
         return new TurnDecision(TurnAction.Answer, question, continuing, reason);
     }
 
@@ -243,6 +276,9 @@ public sealed partial class TurnTracker
     [GeneratedRegex(@"\?|^\s*(so|and|okay|ok|right|well|now|alright)?[\s,]*(what|why|how|when|where|which|who|whose|can|could|would|will|do|does|did|have|has|are|is|were|was|should|shall|may)\b|\b(tell me|walk me|talk me|describe|explain|share|give me|talk about|take me through|elaborate|example of|your experience|how would you|what would you|have you ever|do you have|are you familiar|why do you|why should)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex QuestionRegex();
+
+    /// <summary>A question by its words or "?", not merely by its length.</summary>
+    public static bool IsClearQuestion(string text) => !string.IsNullOrWhiteSpace(text) && QuestionRegex().IsMatch(text);
 
     public static bool LooksLikeQuestion(string text)
     {

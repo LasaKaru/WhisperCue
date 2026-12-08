@@ -269,6 +269,8 @@
                     </ToggleButton>
                     <ToggleButton Style="{StaticResource SwitchToggle}" Content="Auto-answer" IsChecked="{Binding AutoAnswer}" Margin="6,0,10,0" />
                     <ToggleButton Style="{StaticResource SwitchToggle}" Content="Smart filter" IsChecked="{Binding SmartFilter}" />
+                    <ToggleButton Style="{StaticResource SwitchToggle}" Content="Them only" IsChecked="{Binding ThemOnly}" Margin="10,0,0,0"
+                                  ToolTip="Listen only to the interviewer (what your speakers play) and never open your microphone. Off: the mic is used only to know WHEN you're speaking, so the answer stays while you talk and your own voice is never answered." />
                 </WrapPanel>
 
                 <!-- ============ Setup drawer (tabs) ============ -->
@@ -641,6 +643,12 @@
                                         <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding MinSpeechMs, StringFormat={}{0} ms}" Style="{StaticResource LabelText}" HorizontalAlignment="Right" />
                                         <ToggleButton Grid.Row="2" Grid.Column="4" Grid.ColumnSpan="3" Style="{StaticResource SwitchToggle}" Content="Live partial transcript" IsChecked="{Binding LivePartials}" />
                                     </Grid>
+                                    <DockPanel Margin="0,8,0,0" IsEnabled="{Binding DetectMyVoice}">
+                                        <TextBlock DockPanel.Dock="Left" Text="I'm done answering after" Style="{StaticResource LabelText}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding AnsweringQuietMs, StringFormat={}{0} ms of silence}" Style="{StaticResource LabelText}" Width="120" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                        <Slider Minimum="1500" Maximum="10000" SmallChange="250" LargeChange="500" IsSnapToTickEnabled="True" TickFrequency="250" Value="{Binding AnsweringQuietMs}" VerticalAlignment="Center"
+                                                ToolTip="While you answer (and during thinking pauses shorter than this), only a clear new question from the interviewer replaces the answer. 'Right', 'OK, makes sense' and long remarks without a question are ignored." />
+                                    </DockPanel>
                                     <ToggleButton Style="{StaticResource SwitchToggle}" Margin="0,8,0,0" IsChecked="{Binding WaitForCompleteQuestions}"
                                                   Content="Wait when a question sounds unfinished (&quot;Tell me about a time when you…&quot;) instead of answering half of it" />
                                 </StackPanel>
@@ -950,6 +958,13 @@
                                 </Button>
                                 <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="7,2" Command="{Binding LikeAnswerCommand}">
                                     <TextBlock Text="&#xE8E1;" Style="{StaticResource Icon}" FontSize="11" Foreground="{StaticResource AccentBrush}" />
+                                </Button>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0,0,8,0" Padding="6,2" Command="{Binding ShowLaterAnswerCommand}" ToolTip="Newer answer">
+                                    <TextBlock Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="10" />
+                                </Button>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding AnswerPosition}" Style="{StaticResource LabelText}" Margin="4,0,4,0" VerticalAlignment="Center" />
+                                <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="0" Padding="6,2" Command="{Binding ShowEarlierAnswerCommand}" ToolTip="Earlier answers (the one you were reading before a new question)">
+                                    <TextBlock Text="&#xE76B;" Style="{StaticResource Icon}" FontSize="10" />
                                 </Button>
                             </DockPanel>
                             <TextBox x:Name="QuickBox" Text="{Binding QuickResponse, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"

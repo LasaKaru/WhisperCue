@@ -129,6 +129,34 @@ The interviewer is what your speakers or headset **play**. You are your **microp
 - **answer a waiting question immediately** when you start speaking;
 - **not mistake the interviewer for you** on laptop speakers, where their voice also reaches your mic. That leak is much quieter than the call audio, so it isn't counted as you.
 
+### While you answer, the answer stays
+
+Once an answer is on screen, it stays there while you speak, **including your thinking pauses**. You count as "answering" from your first words after the answer appears until you've been quiet for 4 seconds (**Setup → Audio & Voice → I'm done answering after**, 1.5–10 s). While you're answering:
+
+| The interviewer says | What happens |
+|---|---|
+| "Mm-hm", "Right, okay", "Makes sense" | Ignored. The question, the answer, and what 👍 / ↻ act on all stay. The status line shows what they said. |
+| A long remark with no question in it ("That makes sense, we had a similar problem with our batch jobs…") | Ignored, and kept as context: if a question follows, both are answered together. |
+| A real question ("And how did you monitor it?") | Answered. The new answer replaces the old one. |
+
+Once you've been quiet for 4 seconds you're done, and normal rules apply again. For example, a long remark then counts as expecting a reply.
+
+If a new question did replace the answer you were reading, the **◀ ▶** buttons on the QUICK card step back through earlier answers (shown as `2 / 5`). 👍 and ↻ then act on the answer you're looking at. The next question brings you back to the live answer.
+
+### "Them only" mode
+
+The interviewer is always taken from what your speakers or headset **play**. Your microphone is never transcribed in an interview. With **Them only** on (the switch next to Smart filter), the microphone is not opened at all.
+
+| | Them only **off** (default) | Them only **on** |
+|---|---|---|
+| What is transcribed | Only the interviewer (speaker output) | Only the interviewer (speaker output) |
+| Microphone | Opened only to know *when* you speak (never recorded) | Not opened |
+| Answer stays while you talk and pause | Yes, follows your actual speech | Yes, for 45 s after each answer, only a clear question replaces it |
+| Your own voice coming back through the call is ignored | Yes | No (rare: Teams, Meet and Zoom don't play your own voice back to you) |
+| A waiting question is answered as soon as you start speaking | Yes | No: after the extra wait instead |
+
+Use **Them only** if another app has exclusive use of your mic, if you'd rather WhisperCue never touch the mic, or on a very noisy mic. Otherwise leave it off: knowing when you speak is what makes the other protections work.
+
 Background noise (music, a fan, an echoey room) is measured continuously and the speech threshold rises above it, so the app doesn't get stuck thinking someone is still talking.
 
 ### Technical questions outside your CV
@@ -205,6 +233,8 @@ On a GPU build all these times drop well below a second.
 | Detect my voice | on | Watches your mic to tell you apart from the interviewer (voice activity only; nothing recorded). |
 | Mic sensitivity | 0.020 | Lower it if the 🎙 YOU badge doesn't light when you speak; raise it if it lights from background noise. |
 | Wait when unfinished / Extra wait | on / 1500 ms | How long to wait for the rest of a question that sounds cut off. |
+| I'm done answering after | 4000 ms | While you're answering, including pauses shorter than this, only a clear new question replaces the answer. |
+| Them only | off | Never open the microphone. Only the interviewer is ever transcribed in either mode. |
 | Hide from taskbar & Alt+Tab | off | Makes the overlay a tool window. |
 
 Settings, including your CV and JD, are saved locally to `%LocalAppData%\HelaO2WhisperCue\settings.json`. Unexpected errors are logged to `error.log` in the same folder.

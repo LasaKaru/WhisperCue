@@ -78,6 +78,11 @@ public sealed class AppSettings
     /// <summary>Wait a little longer when a question sounds unfinished ("Tell me about a time when you...").</summary>
     public bool WaitForCompleteQuestions { get; set; } = true;
     public int ExtraWaitMs { get; set; } = 1500;
+    /// <summary>
+    /// You are done answering after this much silence. Until then (thinking pauses included) only a clear new
+    /// question from the interviewer replaces the answer on screen.
+    /// </summary>
+    public int AnsweringQuietMs { get; set; } = 4000;
 
     // ----- Models -----
     public string WhisperModelPath { get; set; } = DefaultWhisperModel;
@@ -211,6 +216,7 @@ public sealed class AppSettings
         MicDeviceId ??= string.Empty;
         MicThreshold = Math.Clamp(double.IsFinite(MicThreshold) ? MicThreshold : 0.02, 0.002, 0.2);
         ExtraWaitMs = Math.Clamp(ExtraWaitMs, 300, 4000);
+        AnsweringQuietMs = Math.Clamp(AnsweringQuietMs, 1500, 10000);
         if (string.IsNullOrWhiteSpace(WhisperModelPath)) WhisperModelPath = DefaultWhisperModel;
         if (string.IsNullOrWhiteSpace(LlmModelPath)) LlmModelPath = DefaultLlmModel;
 
