@@ -174,7 +174,19 @@ Example answers from the library:
 > • Storage: a table or key-value store keyed by code, with Redis in front for popular links and a CDN at the edge.
 > • Extras: expiry dates, custom aliases, rate limiting against abuse, and click analytics sent asynchronously through a queue.
 
-<!-- TECH-MEASURED -->
+**Measured** with a real software engineer's CV, a job description, the Fast model (Qwen2.5 3B) on a 4-core CPU, and 10 technical questions outside the CV:
+
+| | Before | After |
+|---|---|---|
+| Answers that invented experience ("I used PL/SQL at…", "used the Banker's algorithm at…", "yes, I have experience with Kafka") | 5 of 10 | 1 of 15 in the first new run (a bank answer said "working with financial data"); after blocking close words, **0 of 6** in the final skill-check run |
+| Concept questions actually explained (Kafka, Kubernetes, CAP, GC…) | 6 of 8 | **all** |
+| DEEP bullets on a concept question | unrelated CV lines | how it works, key functions, trade-off |
+| "Have you worked with Kafka / in a bank / with Oracle / Kubernetes?" | could start "Yes" | always "I haven't … directly, but" + real CV work; "Python?" (on the CV) is still "Yes" |
+| Textbook question in the library | 2–6 s, sometimes wrong (Java GC "reference counting", a broken SQL query) | **instant** and expert-written |
+| First word, other technical questions | 2–6 s | 2–4 s; 5–6 s when library background is added (↻ or mixed questions) |
+| First word, skill check | 2–3 s | the honest opening appears **instantly**; the rest from ~4.5–6 s |
+
+On a GPU build all these times drop well below a second.
 
 ## Settings (Setup drawer)
 
