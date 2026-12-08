@@ -66,7 +66,7 @@ public sealed partial class MainViewModel
     private void ShowAbout()
     {
         IsSetupOpen = true;
-        SetupTabIndex = 8;
+        SetupTabIndex = 9;
     }
 
     /// <summary>Copy version, settings (without the CV) and the latest errors, for a support email.</summary>

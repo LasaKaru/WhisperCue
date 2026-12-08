@@ -188,13 +188,14 @@ public sealed class LocalLlmService : IDisposable
         Action<string> onText,
         CancellationToken ct,
         int maxBullets = 3,
-        string prefill = PromptBuilder.QuickTag + "\n")
+        string prefill = PromptBuilder.QuickTag + "\n",
+        IReadOnlyCollection<string>? bannedWords = null)
     {
         ArgumentNullException.ThrowIfNull(onText);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => GenerateCore(systemPrompt, userMessage, prefill, maxBullets, maxTokens, temperature, onText, ct), ct)
+            return await Task.Run(() => GenerateCore(systemPrompt, userMessage, prefill, maxBullets, maxTokens, temperature, onText, ct, bannedWords), ct)
                 .ConfigureAwait(false);
         }
         finally
@@ -215,6 +216,32 @@ public sealed class LocalLlmService : IDisposable
         return sb.ToString().Trim();
     }
 
+    /// <summary>
+    /// Makes the model unable to start any of <paramref name="words"/> (in any common casing, with or without a
+    /// leading space). Used after a forced honest opening ("I haven't used Kafka directly, but"): the model then
+    /// can't go on to claim Kafka. Only a word's first token is blocked, and only when that token is a real part
+    /// of the word (3+ letters), so short shared pieces like " K" are never banned.
+    /// </summary>
+    private static Dictionary<LLamaToken, float> BanWords(LLamaContext context, IReadOnlyCollection<string>? words)
+    {
+        var bias = new Dictionary<LLamaToken, float>();
+        if (words is null || words.Count == 0) return bias;
+        foreach (string word in words.Where(w => w.Length >= 2))
+        {
+            string cap = char.ToUpperInvariant(word[0]) + word[1..];
+            foreach (string variant in new[] { word, " " + word, cap, " " + cap, word.ToUpperInvariant(), " " + word.ToUpperInvariant() }.Distinct())
+            {
+                var tokens = context.Tokenize(variant, addBos: false, special: false);
+                if (tokens.Length == 0) continue;
+                var decoder = new StreamingTokenDecoder(context);
+                decoder.Add(tokens[0]);
+                string first = decoder.Read().Trim();
+                if (first.Length >= 3 || (tokens.Length == 1 && first.Length >= 2)) bias[tokens[0]] = -100f;
+            }
+        }
+        return bias;
+    }
+
     private GenerationStats GenerateCore(
         string systemPrompt,
         string userMessage,
@@ -223,7 +250,8 @@ public sealed class LocalLlmService : IDisposable
         int maxTokens,
         float temperature,
         Action<string> onText,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyCollection<string>? bannedWords = null)
     {
         var context = _context ?? throw new InvalidOperationException("The LLM is not loaded. Click 'Save & Warmup Cache' or 'Start Listening'.");
         var weights = _weights!;
@@ -257,6 +285,7 @@ public sealed class LocalLlmService : IDisposable
             MinP = 0.05f,
             RepeatPenalty = 1.08f,
             PenaltyCount = 128,
+            LogitBias = BanWords(context, bannedWords),
         };
         var decoder = new StreamingTokenDecoder(context);
         var output = new StringBuilder();

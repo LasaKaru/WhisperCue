@@ -325,7 +325,7 @@ public partial class MainWindow : Window
             await Task.Delay(600);
             Save("02-main.png");
 
-            string[] tabs = { "cv-job", "stories", "prep", "practice", "history", "audio-voice", "models-answers", "appearance", "about" };
+            string[] tabs = { "cv-job", "stories", "prep", "tech-answers", "practice", "history", "audio-voice", "models-answers", "appearance", "about" };
             _vm.IsSetupOpen = true;
             for (int i = 0; i < tabs.Length; i++)
             {
@@ -334,11 +334,18 @@ public partial class MainWindow : Window
                 Save($"{i + 3:00}-setup-{tabs[i]}.png");
             }
             _vm.IsSetupOpen = false;
+
+            // A technical question outside the demo CV, answered from the expert library.
+            _vm.SelectedTechAnswer = Services.TechAnswerLibrary.All.First(t => t.Topic == "Kafka");
+            _vm.ShowTechAnswerOnCardsCommand.Execute(null);
+            await Task.Delay(600);
+            Save("13-tech-answer.png");
+
             _vm.CompactMode = true;
             Width = 520;
             Height = 420;
             await Task.Delay(500);
-            Save("12-compact.png");
+            Save("14-compact.png");
         }
         catch (Exception ex)
         {

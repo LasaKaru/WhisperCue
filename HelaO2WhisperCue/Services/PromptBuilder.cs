@@ -28,7 +28,7 @@ public static partial class PromptBuilder
         sb.AppendLine($"Today's date: {DateTime.Now:MMMM d, yyyy}.");
         sb.AppendLine();
         sb.AppendLine("RULES:");
-        sb.AppendLine("1. Use only facts written in MY CV. Every company, project, tool and number you mention must appear in the CV. Never invent employers, dates, numbers, certifications, tools, causes, events (\"holiday season\", \"outages\") or things \"we considered\".");
+        sb.AppendLine("1. Everything about MY experience must come from MY CV: every company, project, tool and number I claim must appear in it. Never invent employers, dates, numbers, certifications, tools, causes, events (\"holiday season\", \"outages\") or things \"we considered\".");
         sb.AppendLine("2. If they ask about a tool, technology or experience that is NOT in my CV, say so honestly first (\"I haven't used <that exact thing> in production, but...\"), then bridge to the closest experience that IS in the CV and how it transfers. Never claim or imply I used it.");
         sb.AppendLine("3. Keep each fact attached to the job and project it belongs to in the CV; do not merge separate projects into one story.");
         sb.AppendLine("4. The JOB DESCRIPTION is what the employer wants, NOT my experience. Use it only to choose which of my CV facts to highlight. Never claim a skill, technology or industry from the job description unless MY CV states it; for example, never say I worked in a bank unless my CV shows a bank.");
@@ -40,7 +40,8 @@ public static partial class PromptBuilder
         });
         sb.AppendLine("6. If the input is small talk or a statement rather than a question, give a brief natural reply in [QUICK] and a useful talking point in [DEEP].");
         sb.AppendLine("7. Behavioural questions (\"tell me about a time...\"): use a compressed STAR story from ONE CV project.");
-        sb.AppendLine($"8. The {bullets} DEEP bullets must back up THIS answer to THIS question. Never list unrelated CV lines, job titles or dates. Write exactly {bullets} bullets of at most {bulletWords} words each, then stop. Each bullet is one plain sentence about something I did; never just a company name, a date or a heading.");
+        sb.AppendLine($"8. The {bullets} DEEP bullets must back up THIS answer to THIS question. Never list unrelated CV lines, job titles or dates. Write exactly {bullets} bullets of at most {bulletWords} words each, then stop. Each bullet is one plain sentence; never just a company name, a date or a heading.");
+        sb.AppendLine("9. Technical knowledge questions (\"what is X\", \"explain\", \"how does X work\", \"difference between\", coding and system design): answer like a senior engineer, correctly and specifically: what it is, how it works, the key functions or steps, complexity or trade-offs. This general knowledge is allowed even when X is not in my CV, and then the DEEP bullets are technical points, not CV lines. Still never say I used X unless my CV shows it.");
         sb.AppendLine();
         sb.AppendLine("OUTPUT FORMAT (exactly, nothing before or after):");
         sb.AppendLine(QuickTag);
@@ -83,6 +84,12 @@ public static partial class PromptBuilder
             sb.AppendLine(context.Facts.Trim());
             sb.AppendLine();
         }
+        if (!string.IsNullOrWhiteSpace(context?.Reference))
+        {
+            sb.AppendLine("Correct background on this topic (general knowledge: use it, in my own words; it is not my experience):");
+            sb.AppendLine(context.Reference.Trim());
+            sb.AppendLine();
+        }
         if (!string.IsNullOrWhiteSpace(context?.Story))
         {
             sb.AppendLine("A story of mine that may fit (use it only if it really answers the question):");
@@ -111,7 +118,14 @@ public static partial class PromptBuilder
         // question. Only for those questions; a permanent list in the system prompt distracted small models.
         var missing = SkillGapFinder.FindMissingFromCv(question, cv);
         if (missing.Count > 0)
-            sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Start with an honest \"Not directly\" or \"No\" - never \"Yes\" - then describe my most similar real work from the CV.)");
+        {
+            var type = context?.Type ?? QuestionType.General;
+            if (QuestionClassifier.IsKnowledgeQuestion(type) && !QuestionClassifier.AsksAboutMyExperience(question))
+                // "What is Kafka?": they want the explanation. Give it; just don't turn it into a claim.
+                sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Explain it correctly as general knowledge, but never say I used it.)");
+            else
+                sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Start with an honest \"Not directly\" or \"No\" - never \"Yes\" - then describe my most similar real work from the CV facts above, and how quickly I would pick it up. Every DEEP bullet must be real CV work.)");
+        }
 
         return sb.ToString();
     }
@@ -156,6 +170,35 @@ public static partial class PromptBuilder
         }
         return string.Join("\n", kept).Trim();
     }
+
+    /// <summary>
+    /// The opening words the answer is forced to start with, or "" for none. "Have you used Kafka?" with no Kafka
+    /// in the CV: a small model will otherwise often say "Yes" or "I have experience with Kafka". Starting the
+    /// answer for it ("I haven't used Kafka directly, but") makes the honest opening certain, and the model
+    /// continues with the bridge to real CV work.
+    /// </summary>
+    public static string HonestOpening(string question, string cv, QuestionType type) => HonestOpening(question, cv, type, out _);
+
+    /// <summary>The opening, plus the words the rest of the answer may not use (so it can't claim them).</summary>
+    public static string HonestOpening(string question, string cv, QuestionType type, out IReadOnlyList<string> wordsToAvoid)
+    {
+        wordsToAvoid = Array.Empty<string>();
+        bool asksExperience = type == QuestionType.SkillCheck ||
+                              (type is QuestionType.Technical or QuestionType.General && QuestionClassifier.AsksAboutMyExperience(question));
+        if (!asksExperience) return string.Empty;
+        var missing = SkillGapFinder.FindMissingFromCv(question, cv);
+        if (missing.Count == 0) return string.Empty;
+        var industries = missing.Where(SkillGapFinder.IsIndustry).Select(SkillGapFinder.SpokenName).ToList();
+        var tools = missing.Where(m => !SkillGapFinder.IsIndustry(m)).Select(SkillGapFinder.SpokenName).ToList();
+        wordsToAvoid = SkillGapFinder.WordsToAvoid(missing);
+        string opening = tools.Count > 0
+            ? $"I haven't used {JoinOr(tools)} directly{(industries.Count > 0 ? $" or worked in {JoinOr(industries)}" : string.Empty)}, but"
+            : $"I haven't worked in {JoinOr(industries)} directly, but";
+        return opening;
+    }
+
+    private static string JoinOr(IReadOnlyList<string> items) =>
+        items.Count <= 1 ? string.Concat(items) : string.Join(", ", items.Take(items.Count - 1)) + " or " + items[^1];
 
     public static bool IsFollowUp(string question) => FollowUpRegex().IsMatch(question);
 

@@ -45,6 +45,11 @@ public sealed class AppSettings
     /// Costs ~1-2 s more before the first word on a 4-core CPU, much less on a GPU.
     /// </summary>
     public bool UseFactCards { get; set; } = true;
+    /// <summary>
+    /// Answer textbook technical questions ("What is a deadlock?", "Reverse a linked list") instantly from the
+    /// built-in expert answers, and give the model that reference for any other question on those topics.
+    /// </summary>
+    public bool UseTechAnswers { get; set; } = true;
 
     // ----- Appearance -----
     public double QuickFontSize { get; set; } = 16;

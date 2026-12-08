@@ -86,8 +86,10 @@ public static class SkillGapFinder
     {
         if (string.IsNullOrWhiteSpace(answer) || string.IsNullOrWhiteSpace(cv)) return Array.Empty<string>();
         var found = new List<string>();
-        // Sentences that deny the skill or talk about learning it are honest, not claims.
-        var claimSentences = SentenceSplit().Split(answer).Where(s => !HonestyCue().IsMatch(s)).ToList();
+        // Only first-person sentences are claims ("I used Kafka", "- Built the Kafka consumer..."): explaining a
+        // technology ("Kafka is a distributed log") is general knowledge. Sentences that deny the skill or talk
+        // about learning it are honest, not claims.
+        var claimSentences = SentenceSplit().Split(answer).Where(s => FirstPersonCue().IsMatch(s) && !HonestyCue().IsMatch(s)).ToList();
         foreach (var (name, aliases) in Catalog)
         {
             // Broad umbrella entries would double-report what a specific entry already covers.
@@ -113,6 +115,59 @@ public static class SkillGapFinder
 
     private static Regex SentenceSplit() => s_sentenceSplit;
     private static readonly Regex s_sentenceSplit = new(@"(?<=[.!?])\s+|\n", RegexOptions.Compiled);
+
+    /// <summary>"I", "my", "we", "our", or a bullet that starts with a past-tense action ("Built", "Led", "Used").</summary>
+    private static Regex FirstPersonCue() => s_firstPersonCue;
+    private static readonly Regex s_firstPersonCue = new(
+        @"\b(?:I|I'm|I've|I'd|I'll|me|my|we|we've|our|us)\b|^\W*(?:built|led|used|designed|developed|implemented|created|managed|deployed|migrated|integrated|wrote|configured|automated|maintained|delivered|optimi[sz]ed|reduced|improved|worked|architected|introduced|launched|ran|set up|owned|handled|supported|tuned)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Words the answer may not use after an honest "I haven't used X" opening: the one-word names of the
+    /// missing items ("Kafka", "bank", "banking"). Multi-word aliases are left alone: their first word is often an
+    /// ordinary word.
+    /// </summary>
+    public static IReadOnlyList<string> WordsToAvoid(IReadOnlyList<string> missingNames) =>
+        Catalog.Where(c => missingNames.Contains(c.Name))
+            .SelectMany(c => c.Aliases.Append(c.Name))
+            .Where(a => a.Length >= 3 && a.All(char.IsLetterOrDigit))
+            .Select(a => a.ToLowerInvariant())
+            .Where(a => a is not ("container" or "containers" or "mobile" or "test" or "spring" or "rails" or "pci"))
+            .Distinct()
+            .ToList();
+
+    /// <summary>
+    /// Words for the nearest experience a CV might have instead ("Kafka" → messaging, events, integration), used to
+    /// find the CV facts for an honest "I haven't used X, but the closest thing I've done is..." answer.
+    /// </summary>
+    public static string RelatedTerms(IEnumerable<string> missingNames) => string.Join(" ", missingNames.Select(name => name switch
+    {
+        "Kafka" or "RabbitMQ" => "messaging queue events event-driven streaming integration microservices service bus signalr background jobs",
+        "Oracle database" or "PL/SQL" => "sql server mssql database stored procedures queries t-sql performance",
+        "Java" or "Kotlin" or "Scala" or "Go" or "Ruby" or "PHP" => "c# .net backend api object-oriented services",
+        "Python" => "scripting automation c# backend data",
+        "React" or "Angular" or "Vue" or "TypeScript" or "Blazor" => "frontend javascript ui web razor html css mvc",
+        "AWS" or "Google Cloud" or "Azure" => "cloud hosting deployment server iis infrastructure",
+        "Kubernetes" or "Docker" or "Terraform" or "Jenkins" => "deployment ci/cd pipeline server iis devops microservices automation",
+        "Swift / iOS" or "Android" or "mobile app development" or "Flutter" => "maui xamarin mobile app cross-platform",
+        "MongoDB" or "Redis" or "Elasticsearch" or "Spark / Hadoop" => "database sql caching performance queries data",
+        "GraphQL" or "WCF" => "rest api web api integration services",
+        "unit testing" or "automated UI testing" => "testing debugging quality code review",
+        "banking / financial-institution experience" or "insurance-industry experience" => "finance payments transactions erp accounting secure compliance audit enterprise",
+        "core banking systems" or "SWIFT payments" or "PCI DSS" => "payments transactions integration secure compliance enterprise",
+        _ => "",
+    }));
+
+    /// <summary>Industry entries ("banking / financial-institution experience") as opposed to tools.</summary>
+    public static bool IsIndustry(string name) => name.EndsWith(" experience", StringComparison.Ordinal);
+
+    /// <summary>The name as it is said out loud: "Spark or Hadoop", "banking or financial institutions".</summary>
+    public static string SpokenName(string name) => name switch
+    {
+        "banking / financial-institution experience" => "banking or financial services",
+        _ when IsIndustry(name) => name.Replace("-industry experience", string.Empty).Replace(" experience", string.Empty),
+        _ => name.Replace(" / ", " or "),
+    };
 
     private static Regex HonestyCue() => s_honestyCue;
     private static readonly Regex s_honestyCue = new(

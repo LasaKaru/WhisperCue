@@ -131,6 +131,51 @@ The interviewer is what your speakers or headset **play**. You are your **microp
 
 Background noise (music, a fan, an echoey room) is measured continuously and the speech threshold rises above it, so the app doesn't get stuck thinking someone is still talking.
 
+### Technical questions outside your CV
+
+Interviewers often ask things your CV doesn't cover: "What is Kafka?", "How does garbage collection work?", "Reverse a linked list", "Design a URL shortener". WhisperCue sorts each technical question into one of four kinds and answers each its own way:
+
+| They ask | Kind | How WhisperCue answers |
+|---|---|---|
+| "What is Kafka and how does it work?" · "Explain the CAP theorem" · "Difference between a process and a thread?" | **Concept** | Like a senior engineer: what it is, how it works, the key parts and functions, a trade-off, when to use it. General knowledge is fine here, but it **never says you used it** unless your CV does. |
+| "How would you reverse a linked list?" · "Write a query for the second highest salary" | **Coding** | The approach in plain words with its time and space complexity, then the key lines of code, an edge case, and an alternative. |
+| "How would you design a URL shortener?" | **System design** | The high-level design, then the components and data flow, the storage and scaling choices, and the main trade-off. |
+| "Have you worked with Kafka?" · "Have you worked in a bank?" | **Skill check** | If your CV has it: yes, with where and how. If not: the answer **always starts** "I haven't used Kafka directly, but…" and goes on to your nearest real experience. The model is blocked from using the word "Kafka" after that opening, so it can't drift into claiming it. |
+
+**Built-in expert answers.** The **Tech answers** tab holds 46 expert-written answers to the questions interviewers ask most, covering databases, concurrency, APIs and security, architecture and cloud, .NET, data structures, coding and system design. They're used in two ways:
+
+- A plain textbook question ("What is a deadlock?") is answered **instantly** from the library, marked 📘. Press ↻ for a version in your own words that links it to your CV.
+- Any other question on one of those topics ("What is Kafka and how have you used it?", "Compare Docker and Kubernetes") goes to the model with the library's key facts as background, so even the small Fast model explains it correctly.
+
+You can browse and search the answers, preview one on the cards (**Show on cards**), or copy it into **Prep** to edit it in your own words. Turn the library off in the same tab if you prefer generated answers only.
+
+When an answer explains something your CV doesn't have, the card shows a reminder: `ℹ Kafka isn't in your CV: explain it, but don't say you've used it.` If an answer ever claims it in the first person ("I used Kafka at…"), the orange `⚠ Not in your CV` warning appears instead.
+
+Example answers from the library:
+
+> **Q: What is a deadlock and how do you prevent it?**
+> **QUICK:** A deadlock is when two or more threads or transactions each hold a resource and wait for one the other holds, so none of them can ever continue. The main ways to prevent it are to always take locks in the same order, keep locks and transactions short, and use timeouts so nothing waits forever.
+> **DEEP:**
+> • It needs four conditions together: mutual exclusion, hold and wait, no preemption and a circular wait; breaking any one of them prevents it.
+> • In a database, touch tables in a consistent order and keep transactions short; the engine kills one transaction as the victim, so that one should be retried.
+> • In .NET code, avoid nested locks, use Monitor.TryEnter with a timeout, and never block on async code with .Result or .Wait().
+
+> **Q: How would you reverse a linked list?**
+> **QUICK:** I'd reverse it in place, iteratively, with three pointers: previous, current and next. Walk the list once, and for each node save its next node, point it back to previous, then move both forward; at the end, previous is the new head. That's O(n) time and O(1) extra space.
+> **DEEP:**
+> • Code: `prev = null; cur = head; while (cur != null) { next = cur.Next; cur.Next = prev; prev = cur; cur = next; } return prev;`
+> • Edge cases: an empty list or a single node simply returns the head unchanged.
+> • A recursive version is shorter but uses O(n) stack space, so it can overflow on a very long list.
+
+> **Q: How would you design a URL shortener?**
+> **QUICK:** I'd have a write API that stores each long URL under a short unique code, and a read path that looks up the code and returns a 301 or 302 redirect. Reads far outnumber writes, so the design centres on a fast key-value lookup with heavy caching.
+> **DEEP:**
+> • Codes: base62-encode a unique ID from a sequence or a range allocator; seven characters give about 3.5 trillion codes.
+> • Storage: a table or key-value store keyed by code, with Redis in front for popular links and a CDN at the edge.
+> • Extras: expiry dates, custom aliases, rate limiting against abuse, and click analytics sent asynchronously through a queue.
+
+<!-- TECH-MEASURED -->
+
 ## Settings (Setup drawer)
 
 | Setting | Default | Notes |

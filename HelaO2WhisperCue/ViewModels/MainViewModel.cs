@@ -66,6 +66,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _keepWarmCacheOnDisk = settings.KeepWarmCacheOnDisk;
         _lockModelInRam = settings.LockModelInRam;
         _useFactCards = settings.UseFactCards;
+        _useTechAnswers = settings.UseTechAnswers;
         _whisperModelPath = settings.WhisperModelPath;
         _llmModelPath = settings.LlmModelPath;
         _selectedModelProfile = ModelProfile.Match(settings.WhisperModelPath, settings.LlmModelPath);
@@ -630,6 +631,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         var type = QuestionClassifier.Classify(question);
         QuestionTypeLabel = QuestionClassifier.Label(type);
+        _answerQuestion = question;
+        _answerType = type;
 
         // Prepared before the call or saved with 👍: show it instantly instead of generating.
         if (!forceFresh && FindPreparedAnswer(question) is { } prepared)
@@ -644,6 +647,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             UpdateUnsupportedClaims();
             AddTurn(new ConversationTurn(question, prepared.QuickAnswer, prepared.DeepAnswer, DateTime.Now));
             SetStatus(IsListening ? AppStatus.Listening : AppStatus.Idle, "Shown instantly from your prepared answers. Press ↻ for a fresh one.");
+            return;
+        }
+
+        // "What is a deadlock?": a textbook question with an expert answer in the library. Instant and correct.
+        if (!forceFresh && UseTechAnswers && TechAnswerLibrary.FindInstant(question, type) is { } reference)
+        {
+            ShowTechAnswer(question, reference, "📘 expert answer · ↻ for one in your words");
             return;
         }
         AnswerBadge = string.Empty;
@@ -669,24 +679,34 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         int maxTokens = MaxTokens;
         float temperature = (float)Temperature;
         int bullets = PromptBuilder.BulletCount(AnswerLength);
+        string opening = PromptBuilder.HonestOpening(question, CvText, type, out var avoid);
 
-        _generationTask = RunGenerationAsync(id, question, systemPrompt, userMessage, bullets, maxTokens, temperature, cts);
+        _generationTask = RunGenerationAsync(id, question, systemPrompt, userMessage, bullets, maxTokens, temperature, cts, opening, avoid);
     }
 
     /// <summary>The question plus its relevant CV fact cards, a matching story, the type hint and follow-up history.</summary>
     private string BuildUserMessage(string question, QuestionType type)
     {
-        var cards = CvKnowledge.ForQuestion(_factCards, question, type);
-        string facts = UseFactCards ? CvKnowledge.FormatForPrompt(cards, question) : string.Empty;
-        string story = CvKnowledge.FindStory(Stories.ToList(), question)?.ToPromptText() ?? string.Empty;
+        // A knowledge question ("How does Kafka work?") needs the topic, not CV lines: skipping the cards keeps the
+        // DEEP bullets technical, and the shorter prompt starts the answer sooner. The whole CV is still in the
+        // cached system prompt for an honest link to my own work.
+        bool knowledge = QuestionClassifier.IsKnowledgeQuestion(type) && !QuestionClassifier.AsksAboutMyExperience(question);
+        // "Have you used Kafka?" shares no words with a CV that lacks Kafka: look up the nearest real work instead.
+        string related = knowledge ? string.Empty : SkillGapFinder.RelatedTerms(SkillGapFinder.FindMissingFromCv(question, CvText));
+        var cards = knowledge ? Array.Empty<(FactCard, double)>() : CvKnowledge.ForQuestion(_factCards, (question + " " + related).Trim(), type);
+        string facts = UseFactCards ? CvKnowledge.FormatForPrompt(cards, (question + " " + related).Trim()) : string.Empty;
+        string story = knowledge ? string.Empty : CvKnowledge.FindStory(Stories.ToList(), question)?.ToPromptText() ?? string.Empty;
+        string reference = UseTechAnswers && QuestionClassifier.IsKnowledgeQuestion(type) ? TechAnswerLibrary.ReferenceFor(question) : string.Empty;
         var history = _turns.TakeLast(Math.Max(0, HistoryTurns)).ToList();
-        return PromptBuilder.BuildUserMessage(question, history, CvText, new AnswerContext(facts, story, QuestionClassifier.Hint(type)));
+        return PromptBuilder.BuildUserMessage(question, history, CvText, new AnswerContext(facts, story, QuestionClassifier.Hint(type), type, reference));
     }
 
     private async Task RunGenerationAsync(int id, string question, string systemPrompt, string userMessage, int bullets,
-        int maxTokens, float temperature, CancellationTokenSource cts)
+        int maxTokens, float temperature, CancellationTokenSource cts, string opening = "", IReadOnlyList<string>? avoid = null)
     {
         var parser = new DualResponseParser();
+        // The forced honest opening ("I haven't used Kafka directly, but") is part of the answer: show it too.
+        if (opening.Length > 0) parser.Append(opening);
         bool firstPiece = true;
         try
         {
@@ -705,7 +725,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     DeepResponse = deep;
                     UpdateUnsupportedClaims();
                 });
-            }, cts.Token, maxBullets: bullets);
+            }, cts.Token, maxBullets: bullets,
+                prefill: PromptBuilder.QuickTag + "\n" + opening, bannedWords: avoid);
 
             var (finalQuick, finalDeep) = parser.Complete();
             Ui(() =>
@@ -824,7 +845,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void UpdateUnsupportedClaims()
     {
         var claims = SkillGapFinder.FindUnsupportedClaims($"{QuickResponse}\n{DeepResponse}", CvText);
-        UnsupportedClaims = claims.Count == 0 ? string.Empty : $"⚠ Not in your CV: {string.Join(", ", claims)}. Only say it if true.";
+        if (claims.Count > 0)
+        {
+            UnsupportedClaims = $"⚠ Not in your CV: {string.Join(", ", claims)}. Only say it if true.";
+            return;
+        }
+        // "What is Kafka?" with no Kafka in the CV: the explanation is fine, a claim would not be.
+        var missing = QuestionClassifier.IsKnowledgeQuestion(_answerType) ? SkillGapFinder.FindMissingFromCv(_answerQuestion, CvText) : Array.Empty<string>();
+        UnsupportedClaims = missing.Count == 0 ? string.Empty
+            : $"ℹ {string.Join(", ", missing.Select(SkillGapFinder.SpokenName))} isn't in your CV: explain it, but don't say you've used it.";
     }
 
     private string BuildSystemPrompt() => PromptBuilder.BuildSystemPrompt(CvText, JobDescriptionText, ExtraNotes, AnswerLength, AnswerTone);
@@ -982,6 +1011,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _settings.KeepWarmCacheOnDisk = KeepWarmCacheOnDisk;
         _settings.LockModelInRam = LockModelInRam;
         _settings.UseFactCards = UseFactCards;
+        _settings.UseTechAnswers = UseTechAnswers;
         _settings.AudioDeviceId = SelectedAudioDevice?.Id ?? string.Empty;
         _settings.WhisperModelPath = WhisperModelPath;
         _settings.LlmModelPath = LlmModelPath;

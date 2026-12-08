@@ -82,6 +82,7 @@ public sealed partial class DualResponseParser
         s = BulletPrefixRegex().Replace(s, "• ");
         // Source tags small models like to add: "• [MY CV] ...", "• (Colombo | 2018 - 2021) ...", "(JD: Mentor engineers)".
         s = BulletLabelRegex().Replace(s, "• ");
+        s = WrappedBulletRegex().Replace(s, "• $1"); // "• <Built the API ...>," copied from the template's <...>
         s = SourceNoteRegex().Replace(s, string.Empty);
         // Bullets left empty, or that are only a heading such as "Acme Payments (2021 - present)".
         s = EmptyBulletRegex().Replace(s, string.Empty);
@@ -121,6 +122,9 @@ public sealed partial class DualResponseParser
 
     [GeneratedRegex(@"<[^<>\n]{2,60}>\s*:\s*")]
     private static partial Regex TemplatePlaceholderRegex();
+
+    [GeneratedRegex(@"(?m)^• <([^<>\n]{3,})>")]
+    private static partial Regex WrappedBulletRegex();
 
     [GeneratedRegex(@"\n{2,}")]
     private static partial Regex BlankLinesRegex();

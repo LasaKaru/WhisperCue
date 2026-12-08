@@ -457,7 +457,66 @@
                             </DockPanel>
                         </TabItem>
 
-                        <!-- 3: Practice -->
+                        <!-- 3: Tech answers: expert answers for technical questions outside the CV -->
+                        <TabItem>
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE82D;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Tech answers" /></StackPanel>
+                            </TabItem.Header>
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top">
+                                    <TextBlock Style="{StaticResource HelpText}" FontSize="11.5" TextWrapping="Wrap"
+                                               Text="When they ask something technical that isn't in your CV, WhisperCue answers like an expert: what it is, how it works, the key functions, complexity and trade-offs. It never says you used it. Textbook questions below are answered instantly; press ↻ on the card for a version in your words that links it to your CV." />
+                                    <ToggleButton Style="{StaticResource SwitchToggle}" Margin="0,8,0,0" IsChecked="{Binding UseTechAnswers}"
+                                                  Content="Answer these questions instantly, and give the model this background for related questions" />
+                                    <DockPanel Margin="0,8,0,8">
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Padding="10,4" Command="{Binding AddTechAnswerToPrepCommand}" ToolTip="Copy into Prep, where you can edit it">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Add to Prep" /></StackPanel>
+                                        </Button>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource HudButton}" Margin="6,0,0,0" Padding="10,4" Command="{Binding CopyTechAnswerCommand}" ToolTip="Copy">
+                                            <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" />
+                                        </Button>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Margin="6,0,0,0" Padding="10,4" Command="{Binding ShowTechAnswerOnCardsCommand}">
+                                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" Style="{StaticResource Icon}" Margin="0,0,6,0" /><TextBlock Text="Show on cards" /></StackPanel>
+                                        </Button>
+                                        <Grid>
+                                            <TextBox Text="{Binding TechAnswerFilter, UpdateSourceTrigger=PropertyChanged}" Padding="26,5,8,5" />
+                                            <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" IsHitTestVisible="False" />
+                                        </Grid>
+                                    </DockPanel>
+                                </StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="0.8*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ListBox ItemsSource="{Binding FilteredTechAnswers}" SelectedItem="{Binding SelectedTechAnswer}" MinHeight="140" FontSize="11.5">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Category}" Foreground="{StaticResource MutedBrush}" FontSize="10.5" Margin="8,0,0,0" />
+                                                    <TextBlock Text="&#xE82D; " Style="{StaticResource Icon}" FontSize="10" Foreground="{StaticResource AccentBrush}" />
+                                                    <TextBlock Text="{Binding Topic}" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <Border Grid.Column="2" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding SelectedTechAnswer.Question}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="QUICK" Foreground="{StaticResource AccentBrush}" FontSize="10" FontWeight="Bold" Margin="0,8,0,2" />
+                                                <TextBlock Text="{Binding SelectedTechAnswer.Quick}" TextWrapping="Wrap" />
+                                                <TextBlock Text="DEEP" Foreground="{StaticResource AccentBrush}" FontSize="10" FontWeight="Bold" Margin="0,8,0,2" />
+                                                <TextBlock Text="{Binding SelectedTechAnswer.Deep}" TextWrapping="Wrap" Foreground="#C9D1DC" FontSize="11.5" />
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Grid>
+                            </DockPanel>
+                        </TabItem>
+
+                        <!-- 4: Practice -->
                         <TabItem>
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Practice" /></StackPanel>
@@ -488,7 +547,7 @@
                             </ScrollViewer>
                         </TabItem>
 
-                        <!-- 4: History -->
+                        <!-- 5: History -->
                         <TabItem>
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE81C;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="History" /></StackPanel>
@@ -526,7 +585,7 @@
                             </DockPanel>
                         </TabItem>
 
-                        <!-- 5: Audio & Voice -->
+                        <!-- 6: Audio & Voice -->
                         <TabItem>
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE767;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Audio &amp; Voice" /></StackPanel>
@@ -588,7 +647,7 @@
                             </ScrollViewer>
                         </TabItem>
 
-                        <!-- 6: Models & Answers -->
+                        <!-- 7: Models & Answers -->
                         <TabItem>
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Models &amp; Answers" /></StackPanel>
@@ -672,7 +731,7 @@
                             </ScrollViewer>
                         </TabItem>
 
-                        <!-- 7: Appearance & Privacy -->
+                        <!-- 8: Appearance & Privacy -->
                         <TabItem>
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="Appearance" /></StackPanel>
@@ -716,7 +775,7 @@
                             </ScrollViewer>
                         </TabItem>
 
-                        <!-- 8: About / credits -->
+                        <!-- 9: About / credits -->
                         <TabItem>
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE946;" Style="{StaticResource Icon}" Margin="0,0,5,0" FontSize="12" /><TextBlock Text="About" /></StackPanel>
