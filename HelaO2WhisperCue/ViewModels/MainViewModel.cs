@@ -680,6 +680,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         float temperature = (float)Temperature;
         int bullets = PromptBuilder.BulletCount(AnswerLength);
         string opening = PromptBuilder.HonestOpening(question, CvText, type, out var avoid);
+        // The honest opening is fixed text: show it at once, so they can start saying it while the rest is written.
+        if (opening.Length > 0)
+        {
+            QuickResponse = opening + " …";
+            DeepResponse = string.Empty;
+            UnsupportedClaims = string.Empty;
+        }
 
         _generationTask = RunGenerationAsync(id, question, systemPrompt, userMessage, bullets, maxTokens, temperature, cts, opening, avoid);
     }

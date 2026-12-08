@@ -112,7 +112,10 @@ public static partial class PromptBuilder
 
         sb.Append(sb.Length > 0 ? "Now they say: " : string.Empty).Append(question.Trim());
 
-        if (!string.IsNullOrWhiteSpace(context?.TypeHint)) sb.Append("\n\n(").Append(context.TypeHint.Trim()).Append(')');
+        // When the answer will start with a forced honest opening, the opening does the work of the long hints:
+        // leaving them out shortens the prompt (each token delays the first word).
+        bool forcedOpening = HonestOpening(question, cv, context?.Type ?? QuestionType.General).Length > 0;
+        if (!forcedOpening && !string.IsNullOrWhiteSpace(context?.TypeHint)) sb.Append("\n\n(").Append(context.TypeHint.Trim()).Append(')');
 
         // A question about something the CV doesn't have ("Have you worked in a bank?"): say so right next to the
         // question. Only for those questions; a permanent list in the system prompt distracted small models.
@@ -123,6 +126,8 @@ public static partial class PromptBuilder
             if (QuestionClassifier.IsKnowledgeQuestion(type) && !QuestionClassifier.AsksAboutMyExperience(question))
                 // "What is Kafka?": they want the explanation. Give it; just don't turn it into a claim.
                 sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Explain it correctly as general knowledge, but never say I used it.)");
+            else if (forcedOpening)
+                sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Continue with my most similar real CV work. DEEP: real CV work only.)");
             else
                 sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Start with an honest \"Not directly\" or \"No\" - never \"Yes\" - then my most similar real CV work. DEEP: real CV work only.)");
         }
@@ -190,7 +195,7 @@ public static partial class PromptBuilder
         if (missing.Count == 0) return string.Empty;
         var industries = missing.Where(SkillGapFinder.IsIndustry).Select(SkillGapFinder.SpokenName).ToList();
         var tools = missing.Where(m => !SkillGapFinder.IsIndustry(m)).Select(SkillGapFinder.SpokenName).ToList();
-        wordsToAvoid = SkillGapFinder.WordsToAvoid(missing);
+        wordsToAvoid = SkillGapFinder.WordsToAvoid(missing, cv);
         string opening = tools.Count > 0
             ? $"I haven't used {JoinOr(tools)} directly{(industries.Count > 0 ? $" or worked in {JoinOr(industries)}" : string.Empty)}, but"
             : $"I haven't worked in {JoinOr(industries)} directly, but";

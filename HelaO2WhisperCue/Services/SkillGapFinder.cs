@@ -127,14 +127,30 @@ public static class SkillGapFinder
     /// missing items ("Kafka", "bank", "banking"). Multi-word aliases are left alone: their first word is often an
     /// ordinary word.
     /// </summary>
-    public static IReadOnlyList<string> WordsToAvoid(IReadOnlyList<string> missingNames) =>
+    public static IReadOnlyList<string> WordsToAvoid(IReadOnlyList<string> missingNames, string cv = "") =>
         Catalog.Where(c => missingNames.Contains(c.Name))
-            .SelectMany(c => c.Aliases.Append(c.Name))
+            .SelectMany(c => c.Aliases.Append(c.Name).Concat(CloseWords(c.Name)))
             .Where(a => a.Length >= 3 && a.All(char.IsLetterOrDigit))
             .Select(a => a.ToLowerInvariant())
             .Where(a => a is not ("container" or "containers" or "mobile" or "test" or "spring" or "rails" or "pci"))
+            // A close word the CV itself uses ("finance" module, "payments") is real experience: keep it allowed.
+            .Where(a => !Mentions(cv, new[] { a }))
             .Distinct()
             .ToList();
+
+    /// <summary>
+    /// Words a small model reaches for to claim an industry anyway once its name is blocked. Measured: with
+    /// "bank" blocked, "Have you worked in a bank?" got "...experience with financial institutions at (a rubber
+    /// manufacturer)".
+    /// </summary>
+    private static IEnumerable<string> CloseWords(string name) => name switch
+    {
+        "banking / financial-institution experience" => new[] { "financial", "finance", "fintech", "banker", "lending", "loans" },
+        "insurance-industry experience" => new[] { "insurer", "insurers", "underwriting", "claims" },
+        "healthcare-industry experience" => new[] { "medical", "patient", "patients", "clinic" },
+        "telecom-industry experience" => new[] { "telco", "telecoms", "carrier" },
+        _ => Array.Empty<string>(),
+    };
 
     /// <summary>
     /// Words for the nearest experience a CV might have instead ("Kafka" → messaging, events, integration), used to
