@@ -124,7 +124,7 @@ public static partial class PromptBuilder
                 // "What is Kafka?": they want the explanation. Give it; just don't turn it into a claim.
                 sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Explain it correctly as general knowledge, but never say I used it.)");
             else
-                sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Start with an honest \"Not directly\" or \"No\" - never \"Yes\" - then describe my most similar real work from the CV facts above, and how quickly I would pick it up. Every DEEP bullet must be real CV work.)");
+                sb.Append($"\n\n(Note: my CV has no {string.Join(" and no ", missing)}. Start with an honest \"Not directly\" or \"No\" - never \"Yes\" - then my most similar real CV work. DEEP: real CV work only.)");
         }
 
         return sb.ToString();

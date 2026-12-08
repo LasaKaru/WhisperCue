@@ -694,6 +694,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         // "Have you used Kafka?" shares no words with a CV that lacks Kafka: look up the nearest real work instead.
         string related = knowledge ? string.Empty : SkillGapFinder.RelatedTerms(SkillGapFinder.FindMissingFromCv(question, CvText));
         var cards = knowledge ? Array.Empty<(FactCard, double)>() : CvKnowledge.ForQuestion(_factCards, (question + " " + related).Trim(), type);
+        if (related.Length > 0) cards = cards.Take(1).ToList(); // the single closest job: every prompt token delays the answer
         string facts = UseFactCards ? CvKnowledge.FormatForPrompt(cards, (question + " " + related).Trim()) : string.Empty;
         string story = knowledge ? string.Empty : CvKnowledge.FindStory(Stories.ToList(), question)?.ToPromptText() ?? string.Empty;
         string reference = UseTechAnswers && QuestionClassifier.IsKnowledgeQuestion(type) ? TechAnswerLibrary.ReferenceFor(question) : string.Empty;
